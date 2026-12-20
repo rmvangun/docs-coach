@@ -23,7 +23,14 @@ the coach. Claude reads the sources, writes a short fact sheet, and
 opens the pane on the file. The file MUST be in a working folder of the
 session.
 
-To open a file with no fact sheet, type `/write <path>`.
+To open a file with no fact sheet, type `/write <path>`. Add `--full`
+to show the pane in the whole window. Type `/write` to show the open
+file again, and `/write --full` to show it in the whole window.
+
+On the terminal, the editor gets keys only in the fullscreen layout.
+Start Claude Code with `CLAUDE_CODE_NO_FLICKER=1`. In a docked pane,
+click the text before you type. A pane in the whole window gets the
+keys with no click.
 
 The pane shows one section at a time. Each H2 heading starts a section.
 
@@ -32,8 +39,7 @@ The pane shows one section at a time. Each H2 heading starts a section.
 | `ctrl+a` | Accept the fix that the note gives |
 | `ctrl+n` | Dismiss the note |
 | `ctrl+g` | Go to the line that the note opens for your answer |
-| `ctrl+z`, `ctrl+y` | Undo, redo |
-| `ctrl+f` | Show the pane in full, or dock it again |
+| `ctrl+u`, `ctrl+y` | Undo, redo |
 | `pageup`, `pagedown` | Go to the previous or next section |
 
 The editor accepts typed keys only. It refuses a paste and text that

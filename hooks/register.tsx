@@ -38,7 +38,7 @@ export const register: Register = on => {
     isTracing = (await $.env.get('WRITING_COACH_TRACE')) === '1'
     await $.command.register({
       name: 'write',
-      description: 'Open a Markdown file in the Writing Coach pane: /write <path>',
+      description: 'Open a Markdown file in the Writing Coach pane: /write [--full] <path>',
     })
     await $.tool.register({
       name: TOOL,
@@ -71,14 +71,17 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'write' }, async ($, e) => {
-    const path = e.args.trim()
+    // `--full` seats the pane in the whole window. The engine seats a pane
+    // full only for an open that the person asked for, so the flag is on
+    // the command and not on a key in the editor.
+    const { path, isFull } = parseWriteArgs(e.args)
     if (path === '') {
-      const open = await read($, draft)
-      if (open === null) return { text: 'Give a file: /write <path>' }
+      const open = await update($, draft, one => (one === null ? one : { ...one, isFull }))
+      if (open === null) return { text: 'Give a file: /write [--full] <path>' }
       await show($, open.isFull)
       return { text: `Writing Coach: ${open.path}` }
     }
-    const opened = await openDraft($, { path, facts: '', sources: [] })
+    const opened = await openDraft($, { path, facts: '', sources: [] }, isFull)
     if (!opened.isOpened) return { text: opened.reason }
     await show($, opened.draft.isFull)
     return { text: `Writing Coach: ${opened.draft.path}` }
@@ -124,17 +127,14 @@ export const register: Register = on => {
       trace = [...trace, ...message.trace.map(cleanTrace)].slice(-500)
       await $.fs.write(`${await home($)}/${TRACE_FILE}`, JSON.stringify(trace, null, 1))
     }
-    let reopen: boolean | undefined
     let saved: Draft | null = null
     await update($, draft, open => {
       if (open === null) return open
       const changed = takeSync(open, message)
-      if (changed.isFull !== open.isFull) reopen = changed.isFull
       saved = changed
       return changed
     })
     if (saved !== null) await saveDraft($, saved)
-    if (reopen !== undefined) await show($, reopen)
     return {}
   })
 
@@ -215,6 +215,12 @@ export const register: Register = on => {
 
 type Dollar = EngineInterface
 
+const parseWriteArgs = (args: string): { path: string; isFull: boolean } => {
+  const words = args.trim().split(/\s+/).filter(Boolean)
+  const isFull = words.includes('--full')
+  return { path: words.filter(one => one !== '--full').join(' '), isFull }
+}
+
 const home = async ($: Dollar): Promise<string> => (await $.env.get('HOME')) ?? '~'
 
 // Opens (or seats again) the writing pane. Gives true when a surface
@@ -232,7 +238,7 @@ const show = async ($: Dollar, isFull: boolean): Promise<boolean> => {
 // Loads a draft for `request.path` into the pane state. A draft that the
 // store holds for the same file wins over the file, so that work that
 // Ryan did not save to the file comes back.
-const openDraft = async ($: Dollar, request: OpenRequest): Promise<Opened> => {
+const openDraft = async ($: Dollar, request: OpenRequest, isFull = false): Promise<Opened> => {
   const cwd: string = await $.session.cwd()
   const root: string = await $.session.root()
   const userHome = await home($)
@@ -273,7 +279,7 @@ const openDraft = async ($: Dollar, request: OpenRequest): Promise<Opened> => {
     sources: request.sources,
     note: null,
     question: null,
-    isFull: before?.isFull ?? false,
+    isFull,
   }
   await update($, draft, () => loaded)
   return { isOpened: true, draft: loaded, isNew }
@@ -342,8 +348,6 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
       if (current !== out.current) {
         out = { ...out, current, generation: out.generation + 1, note: null, question: null }
       }
-    } else if (event.type === 'focus') {
-      out = { ...out, isFull: !out.isFull }
     } else if (event.type === 'note') {
       out = { ...out, note: null }
     }

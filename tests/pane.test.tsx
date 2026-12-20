@@ -168,7 +168,7 @@ describe('the coach caret', () => {
 })
 
 describe('write_open', () => {
-  const files = (on: Hooks) => {
+  const files = (on: Hooks, opens: unknown[] = []) => {
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     on('command.register', () => ({ value: { command: 'write' } }))
     on('tool.register', () => ({ value: { tool: 'mcp__writing-coach__write_open' } }))
@@ -178,7 +178,10 @@ describe('write_open', () => {
     on('fs.exists', (_, e) => ({ value: e.path === `/work/${SAMPLE_PATH}` }))
     on('fs.read', () => ({ value: SAMPLE }))
     on('store.get', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('ui.open', (_, e) => {
+      opens.push(e)
+      return { value: { isPlaced: true } }
+    })
   }
 
   for (const surface of SURFACES) {
@@ -210,6 +213,17 @@ describe('write_open', () => {
       path: '../etc/notes.md',
     })
     expect(JSON.stringify(called)).toContain('not under a working folder')
+  })
+
+  test('/write --full seats the pane full', async ($, on) => {
+    const opens: unknown[] = []
+    files(on, opens)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const run = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 150 } }
+    await $.command.run({ ...run, command: 'write', args: `--full ${SAMPLE_PATH}` })
+    await $.command.run({ ...run, command: 'write', args: '' })
+    expect(opens).toMatchObject([{ placement: 'full' }, {}])
+    expect(opens[1]).not.toHaveProperty('placement')
   })
 
   test('opens a file that does not exist as one empty section', async ($, on) => {

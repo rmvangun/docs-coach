@@ -11,20 +11,19 @@ export type KeyMap = {
   go: string
   undo: string
   redo: string
-  focus: string
   next: string
   previous: string
 }
 
 // Escape, ctrl+c, ctrl+d, ctrl+o, ctrl+t and ctrl+x never reach the
-// editor, and Tab does not reach it in a full pane.
+// editor, and Tab does not reach it in a full pane. On the terminal,
+// ctrl+z stops Claude Code, so undo is ctrl+u.
 export const KEYS: KeyMap = {
   accept: 'ctrl+a',
   dismiss: 'ctrl+n',
   go: 'ctrl+g',
-  undo: 'ctrl+z',
+  undo: 'ctrl+u',
   redo: 'ctrl+y',
-  focus: 'ctrl+f',
   next: 'pagedown',
   previous: 'pageup',
 }
@@ -47,7 +46,6 @@ export type EditorProps = {
 export type EditorEvent =
   | { id: number; type: 'note'; note: string; action: 'accept' | 'dismiss' | 'go' }
   | { id: number; type: 'section'; way: -1 | 1 }
-  | { id: number; type: 'focus' }
 
 // One key as the editor got it, for the trace.
 export type TraceEntry = {

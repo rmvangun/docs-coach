@@ -215,7 +215,7 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
 
 type Command = keyof EditorProps['keys']
 
-const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'focus', 'next', 'previous']
+const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'next', 'previous']
 
 const commandOf = (m: Model, e: ClientKeyEvent): Command | undefined =>
   COMMANDS.find(name => matches(m.props.keys[name], e))
@@ -228,9 +228,6 @@ const runCommand = (m: Model, command: Command): boolean => {
       return edit(m, B.undo(m.buf))
     case 'redo':
       return edit(m, B.redo(m.buf))
-    case 'focus':
-      queue(m, { type: 'focus' })
-      return false
     case 'next':
     case 'previous':
       queue(m, { type: 'section', way: command === 'next' ? 1 : -1 })

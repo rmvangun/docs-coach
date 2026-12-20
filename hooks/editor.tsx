@@ -252,7 +252,7 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
     return edit(m, B.takeBack(m.buf, verdict.undo))
   }
   entry.verdict = 'text'
-  const isEdited = edit(m, B.insert(m.buf, text, 't'))
+  const isEdited = edit(m, text === '\n' ? lineBreak(m) : B.insert(m.buf, text, 't'))
   m.coach = C.onKey(m.coach, m.now)
   return isEdited
 }
@@ -289,6 +289,17 @@ const pointer = (m: Model, e: ClientPointerEvent): boolean => {
   m.buf = buf
   if (isPress) record(m, '(click)', 'move', `caret at ${at}`)
   return true
+}
+
+// Gives the text after the return key. At the start of a row that wraps,
+// a break alone leaves the rows as they are. There the key takes the space
+// at the wrap and leaves an empty row, as it does at the start of a line.
+const lineBreak = (m: Model): Buffer => {
+  const { text, caret } = m.buf
+  const row = m.rows[caretRow(m.rows, caret)]
+  const isWrap = !B.hasSelection(m.buf) && row?.start === caret && caret > 0 && text[caret - 1] === ' '
+  if (!isWrap) return B.insert(m.buf, '\n', 't')
+  return B.insert(B.moveTo(B.moveTo(m.buf, caret - 1, false), caret, true), '\n\n', 't')
 }
 
 type Command = keyof EditorProps['keys']

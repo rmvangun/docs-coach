@@ -228,6 +228,31 @@ describe('the pointer', () => {
   }
 })
 
+describe('the return key', () => {
+  // Gives the text of each row that the editor draws.
+  const rowsOf = (tree: unknown): string[] => childrenOf(tree as Tree).map(row => shown(row))
+
+  for (const surface of SURFACES) {
+    test(`return at the start of a row that wraps moves the row down (${surface})`, async ($, on) => {
+      engine(on, draftOf('This first sentence is long enough that it wraps onto a second row here.'))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      expect(rowsOf(await ui.drawn({ in: 'editor' }))[1]).toStartWith('onto')
+      await ui.pointer({ type: 'down', x: 0, y: 1, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 0, y: 1, button: 'left', in: 'editor' })
+      await ui.advance(200)
+      await ui.key({ key: 'return' })
+      await ui.advance(200)
+      const rows = rowsOf(await ui.drawn({ in: 'editor' }))
+      expect(rows[0]).toBe('This first sentence is long enough that it wraps')
+      expect(rows[1]?.trim()).toBe('')
+      expect(rows[2]).toStartWith('onto')
+      await ui.unmount()
+    })
+  }
+})
+
 describe('the pointer under the note area', () => {
   for (const surface of SURFACES) {
     test(`a click lands on the text below the note area (${surface})`, async ($, on) => {

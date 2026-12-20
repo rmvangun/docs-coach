@@ -1,0 +1,1 @@
+{ "mcpServers": { "probe": { "command": "node", "args": ["spikes/no-key-model/probe-server.mjs"], "env": { "PROBE_TAG": "sampling" } } } }

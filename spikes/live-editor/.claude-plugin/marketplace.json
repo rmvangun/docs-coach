@@ -1,0 +1,7 @@
+{
+  "name": "live-editor-spike-mp",
+  "owner": { "name": "spike" },
+  "plugins": [
+    { "name": "live-editor-spike", "source": "./plugin", "description": "Spike: localhost editor page with coach notes" }
+  ]
+}

@@ -1,0 +1,5 @@
+node_modules/
+plugin/spool/
+plugin/server/editor.html
+out/
+plugin/data/

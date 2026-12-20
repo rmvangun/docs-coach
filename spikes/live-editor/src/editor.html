@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live editor spike</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 14px; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; gap: 12px; align-items: center; padding: 6px 10px; border-bottom: 1px solid #8885;
+           font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+  header .grow { flex: 1; }
+  #banner { display: none; background: #b00020; color: #fff; padding: 6px 10px; font-size: 12px; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
+  #editor { min-height: 0; border-right: 1px solid #8885; }
+  .cm-editor { height: 100%; font-size: 15px; }
+  .cm-scroller { overflow: auto; font-family: ui-monospace, Menlo, monospace; line-height: 1.5; }
+  .cm-editor.cm-focused { outline: none; }
+  aside { overflow: auto; padding: 8px 10px; }
+  aside h3 { margin: 0 0 6px; font-size: 12px; text-transform: none; opacity: .7; }
+  .note { margin: 0 0 10px; padding: 8px; border: 1px solid #8886; border-radius: 6px; }
+  .note.new { border-color: #4a8cff; }
+  .note small { display: block; margin-top: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 10px; opacity: .7; }
+  #pending { font-style: italic; opacity: .7; margin-bottom: 8px; }
+  footer { border-top: 1px solid #8885; padding: 4px 10px; font-family: ui-monospace, Menlo, monospace; font-size: 10px;
+           max-height: 70px; overflow: auto; white-space: pre-wrap; opacity: .8; }
+</style>
+</head>
+<body>
+<header>
+  <span id="save">save: -</span>
+  <span id="conn">server: -</span>
+  <span id="lat">last note: -</span>
+  <span class="grow"></span>
+  <span id="chars">0 chars</span>
+</header>
+<div id="banner"></div>
+<main>
+  <div id="editor"></div>
+  <aside>
+    <h3>Coach notes</h3>
+    <div id="pending"></div>
+    <div id="notes"></div>
+  </aside>
+</main>
+<footer id="keylog"></footer>
+<script type="module">/*BUNDLE*/</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
-# Writing Coach
+# Docs Coach
 
-Writing Coach is a Claude Code plugin. It opens a live editor on your
+Docs Coach is a Claude Code plugin. It opens a live editor on your
 machine, where you write a section of a document in your own words. A
 coach next to the editor asks questions, tracks what the document still
 has to cover, and leaves short notes. The coach does not write your text.
@@ -8,7 +8,7 @@ has to cover, and leaves short notes. The coach does not write your text.
 ## Install
 
 ```
-/plugin install writing-coach --marketplace rmvangun/writing-coach
+/plugin install docs-coach --marketplace rmvangun/writing-coach
 ```
 
 The plugin needs Node 20 or later. It needs no API key. The checks use the
@@ -16,7 +16,7 @@ model of your Claude Code session.
 
 ## Use
 
-Run `/writing-coach:write <path>` with the path of a Markdown file in a
+Run `/docs-coach:write <path>` with the path of a Markdown file in a
 working folder of the session. The file may not exist yet.
 
 1. Claude reads the repository and makes a list of topics that the

@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-const out = fs.mkdtempSync(path.join(os.tmpdir(), 'writing-coach-editor-'))
+const out = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-coach-editor-'))
 const files = fs.readdirSync('editor-tests').filter(name => name.endsWith('.check.ts'))
 await build({
   entryPoints: files.map(name => path.join('editor-tests', name)),

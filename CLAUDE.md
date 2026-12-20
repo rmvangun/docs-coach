@@ -1,4 +1,4 @@
-# writing-gym: Claude Code context
+# docs-coach: Claude Code context
 
 ## Rules
 

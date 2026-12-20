@@ -22,7 +22,7 @@ import { readDraft, writeDraft, type Draft } from './store'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.CLAUDE_PLUGIN_ROOT ?? path.resolve(HERE, '..')
 const SESSION = (process.env.CLAUDE_CODE_SESSION_ID ?? 'nosession').replace(/[^\w-]/g, '')
-const DATA = process.env.CLAUDE_PLUGIN_DATA ?? path.join(os.homedir(), '.claude', 'plugins', 'data', 'writing-coach')
+const DATA = process.env.CLAUDE_PLUGIN_DATA ?? path.join(os.homedir(), '.claude', 'plugins', 'data', 'docs-coach')
 const SPOOL = path.join(ROOT, 'spool', SESSION)
 
 // The files that the page loads on demand, by request path.

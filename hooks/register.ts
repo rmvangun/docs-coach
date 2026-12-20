@@ -24,7 +24,7 @@ import type { Answer, OpenRequest, Request } from '../lib/spool'
 
 type Dollar = EngineInterface
 
-const TOOL = 'mcp__writing-coach__write_open'
+const TOOL = 'mcp__docs-coach__write_open'
 const DOC_FILE = /\.(md|markdown|mdx|txt)$/i
 const TEXT_MAX = 2_000_000
 const FILES_MAX = 60
@@ -37,7 +37,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'write_open',
       description: [
-        'Open the Writing Coach editor on a Markdown file that a person writes themselves.',
+        'Open the Docs Coach editor on a Markdown file that a person writes themselves.',
         'Call it after you read the repository and built the brief: the topics that the doc',
         'has to cover. Each topic has a title, a source file of the repository, and a level',
         '("required" or "suggested"). It may have short facts from the source, a section',

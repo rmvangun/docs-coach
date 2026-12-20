@@ -1,6 +1,6 @@
 ---
 name: write
-description: Opens the Writing Coach editor on a Markdown file that the person writes themselves. Use it when the person runs /write, or asks to write a doc, a README, or a section with the coach.
+description: Opens the Docs Coach editor on a Markdown file that the person writes themselves. Use it when the person runs /write, or asks to write a doc, a README, or a section with the coach.
 ---
 
 The person writes the text. You research and brief the coach. Do not write
@@ -34,7 +34,7 @@ or edit the draft.
    `heading` MUST be one of them, and the topics follow their order. When
    the person names no example and the repository has no obvious one, do
    not set a template.
-5. Call the `write_open` tool of the `writing-coach` server with `path` and
+5. Call the `write_open` tool of the `docs-coach` server with `path` and
    `brief`.
 6. Open the URL that the tool returns in the Browser pane at once. Do not
    ask first.

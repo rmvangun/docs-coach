@@ -96,6 +96,12 @@ export const markHeadings = (statuses: TopicStatus[], brief: Brief, doc: string)
     return { ...status, headingAdded: has && status.state === 'open' }
   })
 
+// The section headers of the template that the draft does not hold, in the
+// order of the template. A draft that holds a header, whoever wrote it,
+// has the section.
+export const missingSections = (brief: Brief, doc: string): string[] =>
+  (brief.template?.headings ?? []).filter(heading => !hasHeading(doc, heading))
+
 export const setSkipped = (statuses: TopicStatus[], id: string, skipped: boolean): TopicStatus[] =>
   statuses.map(status => (status.id === id ? { ...status, skipped } : status))
 

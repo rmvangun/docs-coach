@@ -4,6 +4,8 @@
 
 import type { Brief, Question, Topic, TopicStatus } from './types'
 
+const isTemplated = (brief: Brief): boolean => (brief.template?.headings.length ?? 0) > 0
+
 export const questionFor = (topic: Topic): Question => ({
   id: topic.id,
   topicId: topic.id,
@@ -13,15 +15,19 @@ export const questionFor = (topic: Topic): Question => ({
 
 // Gives the question to show now, or undefined when none is left.
 // Required topics come before suggested ones, each in the order of the
-// brief. A topic that the person skipped, a topic that is covered, and a
-// topic that the check flagged (the person did answer it) have no
-// question. `skippedQuestions` holds the ids that the person skipped.
+// brief. When the brief has a template, all topics follow the order of the
+// template instead. A topic that the person skipped, a topic that is
+// covered, and a topic that the check flagged (the person did answer it)
+// have no question. `skippedQuestions` holds the ids that the person
+// skipped.
 export const nextQuestion = (
   brief: Brief,
   statuses: TopicStatus[],
   skippedQuestions: string[],
 ): Question | undefined => {
-  const order = [...brief.topics.filter(t => t.level === 'required'), ...brief.topics.filter(t => t.level !== 'required')]
+  const order = isTemplated(brief)
+    ? brief.topics
+    : [...brief.topics.filter(t => t.level === 'required'), ...brief.topics.filter(t => t.level !== 'required')]
   for (const topic of order) {
     const status = statuses.find(one => one.id === topic.id)
     if (status === undefined || status.skipped) continue

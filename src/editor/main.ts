@@ -25,7 +25,7 @@ import {
   setModel,
   type Model,
 } from './core'
-import { label, isComplete, remaining } from '../../lib/coverage'
+import { label, isComplete, missingSections, remaining } from '../../lib/coverage'
 import { Tracker } from '../../lib/tracker'
 import type { TopicStatus } from '../../lib/types'
 
@@ -204,6 +204,18 @@ const renderCoverage = (): void => {
     list.append(row)
   }
   box.append(list)
+  const gaps = missingSections(model.brief, view.state.doc.toString())
+  if (model.brief.template !== undefined) {
+    box.append(
+      el(
+        'p',
+        'meta',
+        gaps.length === 0
+          ? `Every section of the template ${model.brief.template.source} is in the draft.`
+          : `Missing from the draft, by the template ${model.brief.template.source}: ${gaps.join(', ')}`,
+      ),
+    )
+  }
   const left = remaining(model.statuses, model.brief)
   box.append(
     el(

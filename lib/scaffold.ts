@@ -1,5 +1,5 @@
-// Scaffolding: a section header or a block of code that the repository
-// holds, offered as a ghost block at the end of the draft. The person
+// Scaffolding: a section header, a Mermaid diagram, or a block of code that
+// the repository holds, offered as a ghost block at the end of the draft. The person
 // accepts it with one key, and it goes in as one change.
 
 import { insertionFor, missingParts, type Parts } from './brief'
@@ -12,7 +12,7 @@ export type Offer = { topicId: string; parts: Parts }
 export const offerFor = (topic: Topic | undefined, doc: string): Offer | undefined => {
   if (topic === undefined) return undefined
   const parts = missingParts(topic, doc)
-  return parts.heading === undefined && parts.code === undefined ? undefined : { topicId: topic.id, parts }
+  return Object.keys(parts).length === 0 ? undefined : { topicId: topic.id, parts }
 }
 
 // Gives the text that the accept key adds at the end of `doc`.

@@ -18,11 +18,21 @@ export type Topic = {
   // A section header that the person can insert, such as `## Install`.
   heading?: string
   code?: Code
+  // The source text of a Mermaid diagram, without the fence. The editor
+  // offers it as a `mermaid` block when the template has a diagram in the
+  // same section.
+  mermaid?: string
   // The question to ask. When it is absent, the coach asks from the title.
   ask?: string
 }
 
-export type Brief = { topics: Topic[] }
+// The example doc or format that the doc follows. `source` is a repository
+// file. `headings` are its section headers (levels 2 to 4) in order, and
+// `diagrams` are the headers of the sections that hold a `mermaid` block.
+// The hooks module reads both from the file.
+export type Template = { source: string; headings: string[]; diagrams: string[] }
+
+export type Brief = { topics: Topic[]; template?: Template }
 
 // How much of a topic the draft holds.
 export type CoverState = 'open' | 'partly' | 'covered' | 'check'

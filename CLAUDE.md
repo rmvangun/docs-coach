@@ -3,7 +3,7 @@
 Writing Coach is a Claude Code plugin. `hooks/register.tsx` is the
 hooks module: the `/write` command, the `write_open` tool, the pane,
 and the drafts. `hooks/editor.tsx` is the editor. It runs on the
-drawing surface and has the edit gate and the coach caret.
+drawing surface and has the edit gate and the coach.
 `hooks/lib/` has the logic that has no engine calls. `types/index.d.ts`
 is the state contract. `skills/writing-coach/` is the skill that opens
 the pane.

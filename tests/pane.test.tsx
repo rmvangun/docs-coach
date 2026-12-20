@@ -54,23 +54,6 @@ const childrenOf = (node: Tree): unknown[] => {
   return Array.isArray(own) ? own : [own]
 }
 
-// Gives the text that the editor draws before the coach caret, with no
-// white space, or undefined when the coach caret is not drawn.
-const beforeCoach = (tree: unknown): string | undefined => {
-  let text = ''
-  const walk = (node: unknown): boolean => {
-    if (typeof node === 'string' || typeof node === 'number') {
-      text += String(node)
-      return false
-    }
-    if (typeof node !== 'object' || node === null) return false
-    const element = node as Tree
-    if (element.type === 'Text' && element.props?.backgroundColor === 'claude') return true
-    return childrenOf(element).some(walk)
-  }
-  return walk(tree) ? text.replace(/\s+/g, '') : undefined
-}
-
 const shown = (tree: unknown): string => {
   let text = ''
   const walk = (node: unknown) => {
@@ -108,28 +91,10 @@ describe('the edit gate', () => {
 
       await ui.unmount()
     })
-
-    test(`the coach caret does not move while keys come (${surface})`, async ($, on) => {
-      engine(on, draftOf('One is here. '))
-      const ui = await $.ui.mount({ ...PANE, surface })
-      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
-
-      await ui.key({ key: 'T' })
-      await ui.advance(120)
-      const start = beforeCoach(await ui.drawn({ in: 'editor' }))
-      for (const key of 'wo is here') {
-        await ui.key({ key: key === ' ' ? 'space' : key })
-        await ui.advance(120)
-        expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe(start)
-      }
-      expect(start).toBe('Oneishere.')
-
-      await ui.unmount()
-    })
   }
 })
 
-describe('the coach caret', () => {
+describe('the note', () => {
   const body = 'One is here. Two is here. Three is here. Four is here.'
   const note: Note = {
     id: 'n1',
@@ -139,30 +104,20 @@ describe('the coach caret', () => {
   }
 
   for (const surface of SURFACES) {
-    test(`reads through three sentences and stops on the note (${surface})`, async ($, on) => {
+    test(`shows when it comes, and hides while keys come (${surface})`, async ($, on) => {
       engine(on, draftOf(body, note))
       const ui = await $.ui.mount({ ...PANE, surface })
-      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
-
-      const seen: (string | undefined)[] = [beforeCoach(await ui.drawn({ in: 'editor' }))]
-      for (let i = 0; i < 6; i++) {
-        await ui.advance(150)
-        const at = beforeCoach(await ui.drawn({ in: 'editor' }))
-        if (at !== seen[seen.length - 1]) seen.push(at)
-      }
-      expect(seen).toEqual(['', 'Oneishere.', 'Oneishere.Twoishere.'])
-      expect(shown(await ui.drawn({ in: 'editor' }))).toContain(note.text)
-
-      await ui.unmount()
-    })
-
-    test(`with reduced motion it goes to the note at once (${surface})`, async ($, on) => {
-      engine(on, draftOf(body, note))
-      const ui = await $.ui.mount({ ...PANE, surface })
-      await ui.setMotionReduced(true)
       await ui.resize({ columns: 70, rows: 10, in: 'editor' })
       await ui.advance(20)
-      expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe('Oneishere.Twoishere.')
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain(note.text)
+
+      await ui.key({ key: 'end' })
+      for (const key of ' Five') {
+        await ui.key({ key: key === ' ' ? 'space' : key })
+        await ui.advance(120)
+        expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain(note.text)
+      }
+
       await ui.unmount()
     })
   }
@@ -207,8 +162,7 @@ describe('the editor keys', () => {
       await ui.setMotionReduced(true)
       await ui.resize({ columns: 70, rows: 10, in: 'editor' })
       await ui.advance(20)
-      // The coach caret covers the first letter of the quote.
-      expect(isStruck(await ui.drawn({ in: 'editor' }), 'ery really fast')).toBe(true)
+      expect(isStruck(await ui.drawn({ in: 'editor' }), 'very really fast')).toBe(true)
       await ui.key({ key: 'a', ctrl: true })
       await ui.advance(120)
       const drawn = shown(await ui.drawn({ in: 'editor' }))
@@ -446,7 +400,6 @@ describe('write_open', () => {
     expect(asked[3]?.isAsk).toBe(false)
     expect(shown(await ui.drawn())).not.toContain('What does the reader do first?')
     expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Say what the file is for.')
-    expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe('#SampleA')
     await ui.unmount()
   })
 

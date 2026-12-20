@@ -1,6 +1,6 @@
 // The editor: a surface module that runs on the drawing thread. It holds
-// the text, Ryan's caret and the coach caret, and takes keys through the
-// edit gate. It reaches the hooks module only by `surface.post`.
+// the text, Ryan's caret and the coach, and takes keys through the edit
+// gate. It reaches the hooks module only by `surface.post`.
 
 import type { ClientKeyEvent, ClientModule, ClientSurface, RenderElement } from 'claude-code'
 import * as B from './lib/buffer'
@@ -63,7 +63,7 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     docId: props.docId,
     buf: B.createBuffer(props.doc, props.kinds),
     gate: startGate(),
-    coach: C.startCoach(props.doc, 0, C.TIMING),
+    coach: C.startCoach(0),
     now: 0,
     startedAt: clock(),
     lastKey: -Infinity,
@@ -96,13 +96,13 @@ const take = (m: Model, props: EditorProps) => {
   if (props.docId !== m.docId) {
     m.docId = props.docId
     m.buf = B.createBuffer(props.doc, props.kinds)
-    m.coach = C.startCoach(props.doc, m.now, C.TIMING)
+    m.coach = C.startCoach(m.now)
     m.isDirty = false
     m.top = 0
     record(m, '(load)', 'start', `${props.doc.length} characters`)
   }
   const before = m.coach.note
-  m.coach = C.takeNote(m.coach, props.coach.note, m.buf.text, m.now)
+  m.coach = C.takeNote(m.coach, props.coach.note, m.buf.text)
   const note = m.coach.note
   if (note !== null && note.id !== before?.id) {
     const fix = note.fix === undefined ? 'no fix' : `fix ${JSON.stringify(note.fix)}`
@@ -143,7 +143,7 @@ const tick = (m: Model, surface: ClientSurface<State>): boolean => {
   m.now += TICK
   catchUp(m)
   const before = m.coach
-  m.coach = C.tick(m.coach, m.buf.text, m.now, C.TIMING, surface.isMotionReduced)
+  m.coach = C.tick(m.coach, m.now, C.TIMING)
   const isSaveDue = m.isDirty && m.now - m.lastEdit >= SAVE_AFTER
   const hasNews = isSaveDue || m.events.length > 0 || m.trace.length > 0
   if (hasNews && m.now - m.lastPost >= POST_EVERY) {
@@ -238,7 +238,7 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
   }
   entry.verdict = 'text'
   const isEdited = edit(m, B.insert(m.buf, text, 't'))
-  m.coach = C.onKey(m.coach, m.buf.text, m.buf.caret, m.now)
+  m.coach = C.onKey(m.coach, m.now)
   return isEdited
 }
 
@@ -274,7 +274,7 @@ const runCommand = (m: Model, command: Command): { isChanged: boolean; did: stri
         return done(false, `skip (${noNote})`)
       }
       queue(m, { type: 'note', note: note.id, action: 'dismiss' })
-      m.coach = C.finishNote(m.coach, m.buf.text)
+      m.coach = C.finishNote(m.coach)
       return done(true, 'dismissed')
     }
     // The accept key applies the fix of the note. When the note has no
@@ -284,7 +284,7 @@ const runCommand = (m: Model, command: Command): { isChanged: boolean; did: stri
       if (note.fix !== undefined) {
         queue(m, { type: 'note', note: note.id, action: 'accept' })
         const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
-        m.coach = C.finishNote(m.coach, buf.text)
+        m.coach = C.finishNote(m.coach)
         return done(edit(m, buf), 'applied')
       }
       if (note.ask === undefined) return done(false, 'the note has no fix and no question')
@@ -292,7 +292,7 @@ const runCommand = (m: Model, command: Command): { isChanged: boolean; did: stri
       const end = sentences(m.buf.text).find(s => s.end >= note.to)?.end ?? m.buf.text.length
       const moved = B.moveTo(m.buf, end, false)
       const buf = B.insert(moved, '\n\n', 't')
-      m.coach = C.finishNote(m.coach, buf.text)
+      m.coach = C.finishNote(m.coach)
       return done(edit(m, buf), 'opened a line')
     }
   }
@@ -352,7 +352,7 @@ const textOf = (e: ClientKeyEvent): string | undefined => {
   return e.key
 }
 
-// Takes a new buffer. Keeps the coach caret and the note on their text.
+// Takes a new buffer. Keeps the note on its text.
 const edit = (m: Model, buf: Buffer): boolean => {
   if (buf === m.buf) return false
   if (buf.text !== m.buf.text) {
@@ -395,7 +395,6 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
     text: buf.text,
     caret: buf.caret,
     selection: B.selection(buf),
-    coachAt: coach.at,
     mark: isNoteShown && note !== null ? { from: note.from, to: note.to } : null,
     fix: isNoteShown && coach.mode === 'offer' && note?.fix !== undefined ? note.fix : null,
     noteLines,
@@ -441,7 +440,6 @@ const STYLES: Record<Style, Record<string, unknown>> = {
   text: {},
   faint: { dimColor: true },
   caret: { inverse: true },
-  coach: { backgroundColor: ACCENT, color: 'inverseText' },
   mark: { color: ACCENT, underline: true },
   cut: { color: ACCENT, strikethrough: true },
   select: { inverse: true, dimColor: true },

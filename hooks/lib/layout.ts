@@ -5,7 +5,6 @@ export type Style =
   | 'text'
   | 'faint'
   | 'caret'
-  | 'coach'
   | 'mark'
   // A marked quote that the fix replaces.
   | 'cut'
@@ -34,7 +33,6 @@ export type LayoutInput = {
   text: string
   caret: number
   selection: { from: number; to: number }
-  coachAt: number | null
   mark: { from: number; to: number } | null
   // Gray replacement text that shows after the marked span.
   fix: string | null
@@ -92,13 +90,12 @@ export const verticalMove = (
 type Line = { cells: Cell[]; start: number; end: number }
 
 const cellLines = (input: LayoutInput): Line[] => {
-  const { text, caret, selection, coachAt, mark, fix, paragraph } = input
+  const { text, caret, selection, mark, fix, paragraph } = input
   const lines: Line[] = []
   let cells: Cell[] = []
   let start = 0
   const styleAt = (i: number): Style => {
     if (i === caret && selection.from === selection.to) return 'caret'
-    if (i === coachAt) return 'coach'
     if (i >= selection.from && i < selection.to) return 'select'
     if (mark !== null && i >= mark.from && i < mark.to) return fix === null ? 'mark' : 'cut'
     if (i < paragraph.start || i > paragraph.end) return 'faint'
@@ -108,7 +105,6 @@ const cellLines = (input: LayoutInput): Line[] => {
     if (i === caret && selection.from === selection.to) {
       cells.push({ ch: ' ', at: i, style: 'caret' })
     }
-    if (i === coachAt) cells.push({ ch: ' ', at: i, style: 'coach' })
   }
   for (let i = 0; i <= text.length; i++) {
     if (fix !== null && mark !== null && i === mark.to) {

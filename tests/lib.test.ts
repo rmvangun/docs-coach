@@ -86,49 +86,34 @@ describe('buffer', () => {
 describe('coach', () => {
   const text = 'One is here. Two is here. Three is here.'
 
-  test('the coach caret stays at the sentence start while keys come', async () => {
-    let coach = C.startCoach(text, 0, C.TIMING)
-    for (let now = 0; now < 1000; now += 100) {
-      coach = C.onKey(coach, text, text.length, now)
-      coach = C.tick(coach, text, now + 50, C.TIMING, false)
+  test('a note does not show while keys come, and shows after a pause', async () => {
+    const note = { id: 'n1', from: text.indexOf('Three'), to: text.length - 1, text: 'Say why.' }
+    let coach = C.onKey(C.startCoach(0), 0)
+    coach = C.takeNote(coach, note, text)
+    for (let now = 100; now < 1000; now += 100) {
+      coach = C.tick(C.onKey(coach, now), now + 50, C.TIMING)
       expect(coach.mode).toBe('trail')
-      expect(coach.at).toBe(text.indexOf('Three'))
     }
-  })
-
-  test('after a pause the coach reads one sentence at a time to the note', async () => {
-    let coach = C.startCoach(text, 0, C.TIMING)
-    const note = { id: 'n1', from: text.indexOf('Three'), to: text.length - 1, text: 'Say why.' }
-    coach = C.takeNote(coach, note, text, 0)
-    const stops: number[] = []
-    for (let now = 0; now <= 1000; now += 10) {
-      const before = coach.at
-      coach = C.tick(coach, text, now, C.TIMING, false)
-      if (coach.at !== before) stops.push(coach.at)
-    }
-    expect(stops).toEqual([text.indexOf('Two'), text.indexOf('Three')])
+    coach = C.tick(coach, 900 + C.TIMING.pauseMs, C.TIMING)
     expect(coach.mode).toBe('stop')
   })
 
-  test('with reduced motion the coach goes to the note at once', async () => {
-    let coach = C.startCoach(text, 0, C.TIMING)
-    const note = { id: 'n1', from: text.indexOf('Three'), to: text.length - 1, text: 'Say why.' }
-    coach = C.takeNote(coach, note, text, 0)
-    coach = C.tick(coach, text, 10, C.TIMING, true)
-    expect(coach.at).toBe(text.indexOf('Three'))
-    expect(coach.mode).toBe('stop')
+  test('a note that comes while no keys come shows at once', async () => {
+    const note = { id: 'n1', from: text.indexOf('Three'), to: text.length - 1, text: 'Say why.', fix: 'x' }
+    const coach = C.takeNote(C.startCoach(0), note, text)
+    expect(coach.mode).toBe('offer')
   })
 
   test('a note is dropped when the text of its quote changes, and is not taken again', async () => {
     const draft = 'The settings may still chang'
     const from = draft.indexOf('may')
     const note = { id: 'n1', from, to: draft.length, text: 'The last word is misspelled.', fix: 'may still change' }
-    let coach = C.takeNote(C.startCoach(draft, 0, C.TIMING), note, draft, 0)
+    let coach = C.takeNote(C.startCoach(0), note, draft)
     expect(coach.note?.quote).toBe('may still chang')
     const typed = `${draft}e.`
     coach = C.shift(coach, draft.length, draft.length, 2, typed)
     expect(coach.note).toBeNull()
-    coach = C.takeNote(coach, note, typed, 0)
+    coach = C.takeNote(coach, note, typed)
     expect(coach.note).toBeNull()
   })
 
@@ -136,7 +121,7 @@ describe('coach', () => {
     const draft = 'One is here. Two is here.'
     const quote = 'Two is here'
     const note = { id: 'n2', from: draft.indexOf(quote), to: draft.indexOf(quote) + quote.length, text: 'Say why.' }
-    let coach = C.takeNote(C.startCoach(draft, 0, C.TIMING), note, draft, 0)
+    let coach = C.takeNote(C.startCoach(0), note, draft)
     const typed = `Zero. ${draft}`
     coach = C.shift(coach, 0, 0, 6, typed)
     expect(coach.note).toMatchObject({ from: typed.indexOf(quote), to: typed.indexOf(quote) + quote.length })

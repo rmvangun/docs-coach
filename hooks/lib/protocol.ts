@@ -70,7 +70,7 @@ export type TraceEntry = {
   // What a command did, such as `accept: no fix`, or what the editor took
   // in, such as a new note.
   did?: string
-  // The mode of the coach caret when the key came.
+  // The mode of the coach when the key came.
   coach?: string
   // The text that the key removed and added at `at`, each cut to 60
   // characters.

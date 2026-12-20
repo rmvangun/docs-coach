@@ -17,6 +17,7 @@ await build({
   platform: 'node',
   // The page loads `mermaid` on demand. No check loads it.
   external: ['mermaid'],
+  loader: { '.aff': 'text', '.dic': 'text' },
   outExtension: { '.js': '.mjs' },
   logLevel: 'warning',
 })

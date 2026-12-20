@@ -25,6 +25,8 @@ const client = await build({
   target: 'es2022',
   minify: true,
   legalComments: 'none',
+  // The spelling check holds the English word list as text.
+  loader: { '.aff': 'text', '.dic': 'text' },
 })
 const js = client.outputFiles[0].text.replaceAll('</script', '<\\/script')
 const template = await fs.readFile('src/editor.html', 'utf-8')

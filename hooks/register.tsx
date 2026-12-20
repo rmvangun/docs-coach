@@ -7,7 +7,7 @@ import type { EngineInterface, Register, Timer, ToolCallResult } from 'claude-co
 
 import type { Draft, DraftSection } from '../types'
 import { ASK_SYSTEM, NOTE_SYSTEM, parseReply, prompt } from './lib/check'
-import { KEYS, isSyncMessage } from './lib/protocol'
+import { KEYS, isSyncMessage, keyLabel } from './lib/protocol'
 import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
 import { draftName, isUnder, realPathOf, resolvePath } from './lib/paths'
 import type { Look } from './lib/paths'
@@ -31,7 +31,7 @@ const CHECK_AFTER_ANSWER = 3000
 const CHECK_AFTER_NOTE = 800
 
 // The line that shows in the ask mode when the model has no question.
-const NO_QUESTION = `The section has what its reader needs. Press ${KEYS.mode} for notes on the text.`
+const NO_QUESTION = `The section has what its reader needs. Press ${keyLabel(KEYS.mode)} for notes on the text.`
 
 // Change the tag when the fields of Draft change: it declines what an
 // earlier version stored, which outlives a reload.
@@ -46,13 +46,11 @@ type Opened =
   | { isOpened: false; reason: string }
 
 export const register: Register = on => {
-  let isTracing = false
-  let trace: TraceEntry[] = []
   on('session.start', async ($, e, next) => {
-    isTracing = (await $.env.get('WRITING_COACH_TRACE')) === '1'
+    tracing.isOn = (await $.env.get('WRITING_COACH_TRACE')) === '1'
     await $.command.register({
       name: 'write',
-      description: 'Open a Markdown file in the Writing Coach pane: /write [--full] <path>',
+      description: 'Open a Markdown file in the Writing Coach pane: /write [--full] [--trace] <path>',
     })
     await $.tool.register({
       name: TOOL,
@@ -88,18 +86,24 @@ export const register: Register = on => {
     // `--full` seats the pane in the whole window. The engine seats a pane
     // full only for an open that the person asked for, so the flag is on
     // the command and not on a key in the editor.
-    const { path, isFull } = parseWriteArgs(e.args)
+    const { path, isFull, isTrace } = parseWriteArgs(e.args)
+    if (isTrace) {
+      tracing.isOn = true
+      tracing.entries = []
+      await log($, `trace on: /write ${e.args.trim()}`)
+    }
+    const traced = isTrace ? ` The trace goes to ~/${TRACE_FILE}.` : ''
     if (path === '') {
       const open = await update($, draft, one => (one === null ? one : { ...one, isFull }))
       if (open === null) return { text: 'Give a file: /write [--full] <path>' }
       await show($, open.isFull)
-      return { text: `Writing Coach: ${open.path}` }
+      return { text: `Writing Coach: ${open.path}.${traced}` }
     }
     const opened = await openDraft($, { path, facts: '', sources: [] }, isFull)
     if (!opened.isOpened) return { text: opened.reason }
     await show($, opened.draft.isFull)
     schedule($, CHECK_SOON)
-    return { text: `Writing Coach: ${opened.draft.path}` }
+    return { text: `Writing Coach: ${opened.draft.path}.${traced}` }
   })
 
   on('tool.call', { tool: TOOL_NAME }, async ($, e): Promise<ToolCallResult> => {
@@ -139,9 +143,8 @@ export const register: Register = on => {
     if (e.requestId !== PANE || e.element !== 'editor') return next(e)
     if (!isSyncMessage(e.data)) return {}
     const message = e.data
-    if (isTracing && message.trace.length > 0) {
-      trace = [...trace, ...message.trace.map(cleanTrace)].slice(-500)
-      await $.fs.write(`${await home($)}/${TRACE_FILE}`, JSON.stringify(trace, null, 1))
+    if (tracing.isOn && message.trace.length > 0) {
+      await writeTrace($, message.trace.map(cleanTrace))
     }
     let before: Draft | null = null
     let saved: Draft | null = null
@@ -184,7 +187,7 @@ export const register: Register = on => {
       coach: { note: open.mode === 'revise' ? open.note : null },
       keys: KEYS,
       ack: open.ack,
-      trace: isTracing,
+      trace: tracing.isOn,
       isWindowed: e.surface === 'terminal',
     }
     const Client = 'Client' in elements ? elements.Client : undefined
@@ -212,7 +215,7 @@ export const register: Register = on => {
           </Box>
         )}
         <Box>
-          <Text dimColor>{hint(open)}</Text>
+          <Text dimColor>{hint(open, e.surface === 'terminal')}</Text>
         </Box>
         {open.mode === 'ask' && (
           <Box>
@@ -263,11 +266,39 @@ function schedule($: Dollar, ms: number) {
 }
 
 // The key help above the text, for the mode.
-const hint = (open: Draft): string => {
-  const keys = `${KEYS.previous}/${KEYS.next} section  ${KEYS.undo} undo  ${KEYS.redo} redo`
+// The key help line under the editor. The note line in the editor shows
+// the accept key when the note has a fix.
+const hint = (open: Draft, isTerminal: boolean): string => {
+  const undo = isTerminal ? `${keyLabel(KEYS.undo)} undo  ${keyLabel(KEYS.redo)} redo` : 'cmd+z undo  cmd+shift+z redo'
+  const keys = `${KEYS.previous}/${KEYS.next} section  ${undo}`
+  const mode = keyLabel(KEYS.mode)
+  const dismiss = keyLabel(KEYS.dismiss)
   return open.mode === 'ask'
-    ? `Answer each question in the text, in your own words.  ${KEYS.dismiss} skip  ${KEYS.mode} notes  ${keys}`
-    : `The coach gives notes on the text.  ${KEYS.accept} accept  ${KEYS.dismiss} dismiss  ${KEYS.mode} questions  ${keys}`
+    ? `Answer each question in the text, in your own words.  ${dismiss} skip  ${mode} notes  ${keys}`
+    : `The coach gives notes on the text.  ${dismiss} dismiss  ${mode} questions  ${keys}`
+}
+
+// The trace: with `/write --trace` or WRITING_COACH_TRACE=1, the editor
+// sends each key, and the hooks module adds each coach check. Both go to
+// TRACE_FILE, one entry on each line, so that a person can show what
+// they did and what the plugin did.
+type HooksEntry = { at: string; hooks: string }
+type Entry = (TraceEntry & { at: string }) | HooksEntry
+
+const tracing: { isOn: boolean; entries: Entry[] } = { isOn: false, entries: [] }
+
+const log = async ($: Dollar, text: string) => {
+  if (!tracing.isOn) return
+  await writeTrace($, [], text)
+}
+
+const writeTrace = async ($: Dollar, keys: TraceEntry[], hooks?: string) => {
+  const at = new Date(await $.clock.now()).toISOString().slice(11, 23)
+  const added: Entry[] = keys.map(one => ({ at, ...one }))
+  if (hooks !== undefined) added.push({ at, hooks: hooks.replace(/\s+/g, ' ').slice(0, 400) })
+  tracing.entries = [...tracing.entries, ...added].slice(-1000)
+  const lines = tracing.entries.map(one => JSON.stringify(one)).join(',\n')
+  await $.fs.write(`${await home($)}/${TRACE_FILE}`, `[\n${lines}\n]\n`)
 }
 
 // Asks the session model for a question (the ask mode) or a note (the
@@ -284,6 +315,8 @@ const check = async ($: Dollar) => {
   const stop = new AbortController()
   running = stop
   const model: string = await $.session.model()
+  const current = open.question === NO_QUESTION ? null : open.question
+  await log($, `check: ${open.mode} mode, section ${open.current}, ${section.body.length} characters, question ${JSON.stringify(current)}`)
   const reply = await $.model.complete(
     {
       model,
@@ -296,7 +329,7 @@ const check = async ($: Dollar) => {
         body: section.body,
         notes: seen.notes,
         questions: seen.questions,
-        ...(open.mode === 'ask' ? { current: open.question === NO_QUESTION ? null : open.question } : {}),
+        ...(open.mode === 'ask' ? { current } : {}),
       }),
       maxTokens: 600,
       effort: 'low',
@@ -305,12 +338,22 @@ const check = async ($: Dollar) => {
     { signal: stop.signal },
   )
   if (running === stop) running = undefined
-  if (!reply.isAnswered) return
+  if (!reply.isAnswered) {
+    await log($, 'check: no reply from the model')
+    return
+  }
+  await log($, `reply: ${reply.text}`)
   const result = parseReply(reply.text, section.body)
-  if (result === undefined) return
+  if (result === undefined) {
+    await log($, 'check: the reply is not valid, so nothing changes')
+    return
+  }
   const isAsk = open.mode === 'ask'
   // The question stays on the screen until the text answers it.
-  if (isAsk && !result.isAnswered && open.question !== null && open.question !== NO_QUESTION) return
+  if (isAsk && !result.isAnswered && current !== null) {
+    await log($, 'check: the text does not answer the question, so it stays')
+    return
+  }
   const note =
     !isAsk && result.note !== null && !seen.notes.includes(result.note.text) ? result.note : null
   const question =
@@ -318,7 +361,10 @@ const check = async ($: Dollar) => {
       ? result.question
       : null
   const isDone = isAsk && question === null && result.isDone
-  if (note === null && question === null && !isDone) return
+  if (note === null && question === null && !isDone) {
+    await log($, 'check: no new note or question, so nothing changes')
+    return
+  }
   let isApplied = false
   await update($, draft, now => {
     if (now === null || now.abs !== open.abs || now.generation !== open.generation) return now
@@ -328,17 +374,30 @@ const check = async ($: Dollar) => {
     if (isAsk) return { ...now, question: question ?? NO_QUESTION }
     return { ...now, note: note ?? now.note }
   })
-  if (!isApplied) return
+  if (!isApplied) {
+    await log($, 'check: the text or mode changed while the model read it, so the reply is not used')
+    return
+  }
+  await log(
+    $,
+    isAsk
+      ? `check: shows question ${JSON.stringify(question ?? NO_QUESTION)}`
+      : `check: gives note on ${JSON.stringify(note?.quote)}: ${note?.text}${note?.fix === undefined ? '' : `, fix ${JSON.stringify(note.fix)}`}`,
+  )
   given.set(key, {
     notes: note === null ? seen.notes : [...seen.notes, note.text].slice(-20),
     questions: question === null ? seen.questions : [...seen.questions, question].slice(-20),
   })
 }
 
-const parseWriteArgs = (args: string): { path: string; isFull: boolean } => {
+const parseWriteArgs = (args: string): { path: string; isFull: boolean; isTrace: boolean } => {
   const words = args.trim().split(/\s+/).filter(Boolean)
-  const isFull = words.includes('--full')
-  return { path: words.filter(one => one !== '--full').join(' '), isFull }
+  const flags = ['--full', '--trace']
+  return {
+    path: words.filter(one => !flags.includes(one)).join(' '),
+    isFull: words.includes('--full'),
+    isTrace: words.includes('--trace'),
+  }
 }
 
 const home = async ($: Dollar): Promise<string> => (await $.env.get('HOME')) ?? '~'
@@ -518,4 +577,21 @@ const cleanTrace = (entry: TraceEntry): TraceEntry => ({
   gap: Number(entry.gap) || 0,
   verdict: entry.verdict,
   ...(typeof entry.draw === 'number' ? { draw: entry.draw } : {}),
+  ...(typeof entry.did === 'string' ? { did: entry.did.slice(0, 200) } : {}),
+  ...(typeof entry.coach === 'string' ? { coach: entry.coach.slice(0, 12) } : {}),
+  ...(isChange(entry.change)
+    ? {
+        change: {
+          at: entry.change.at,
+          removed: entry.change.removed.slice(0, 60),
+          added: entry.change.added.slice(0, 60),
+        },
+      }
+    : {}),
 })
+
+const isChange = (value: unknown): value is NonNullable<TraceEntry['change']> => {
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  return typeof v.at === 'number' && typeof v.removed === 'string' && typeof v.added === 'string'
+}

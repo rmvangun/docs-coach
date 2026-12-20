@@ -7,6 +7,8 @@ export type Style =
   | 'caret'
   | 'coach'
   | 'mark'
+  // A marked quote that the fix replaces.
+  | 'cut'
   | 'select'
   | 'ghost'
   | 'note'
@@ -98,7 +100,7 @@ const cellLines = (input: LayoutInput): Line[] => {
     if (i === caret && selection.from === selection.to) return 'caret'
     if (i === coachAt) return 'coach'
     if (i >= selection.from && i < selection.to) return 'select'
-    if (mark !== null && i >= mark.from && i < mark.to) return 'mark'
+    if (mark !== null && i >= mark.from && i < mark.to) return fix === null ? 'mark' : 'cut'
     if (i < paragraph.start || i > paragraph.end) return 'faint'
     return 'text'
   }

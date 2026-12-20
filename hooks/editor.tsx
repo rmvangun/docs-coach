@@ -11,7 +11,7 @@ import { GATE, isSpecial, judge, startGate } from './lib/gate'
 import type { GateState } from './lib/gate'
 import { caretRow, layout, runs, verticalMove } from './lib/layout'
 import type { Row, Style } from './lib/layout'
-import { matches } from './lib/protocol'
+import { keyLabel, matches } from './lib/protocol'
 import type { EditorEvent, EditorProps, TraceEntry } from './lib/protocol'
 import { paragraphAt, sentences } from './lib/text'
 
@@ -77,6 +77,7 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     rows: [],
     top: 0,
   }
+  record(m, '(start)', 'start', `${props.doc.length} characters`)
   let version = 0
   const bump = () => surface.setState({ m, v: ++version })
   surface.every(TICK, () => {
@@ -98,8 +99,22 @@ const take = (m: Model, props: EditorProps) => {
     m.coach = C.startCoach(props.doc, m.now, C.TIMING)
     m.isDirty = false
     m.top = 0
+    record(m, '(load)', 'start', `${props.doc.length} characters`)
   }
+  const before = m.coach.note
   m.coach = C.takeNote(m.coach, props.coach.note, m.buf.text, m.now)
+  const note = m.coach.note
+  if (note !== null && note.id !== before?.id) {
+    const fix = note.fix === undefined ? 'no fix' : `fix ${JSON.stringify(note.fix)}`
+    record(m, '(note)', 'note', `${JSON.stringify(note.quote)} at ${note.from}, ${fix}`)
+  }
+}
+
+// Adds a trace entry that no key made.
+const record = (m: Model, name: string, verdict: TraceEntry['verdict'], did: string) => {
+  if (!m.props.trace) return
+  m.trace.push({ key: name, length: 0, mods: '', gap: -1, verdict, did, coach: m.coach.mode })
+  if (m.trace.length > 200) m.trace.shift()
 }
 
 // Gives each trace entry that waits for a draw the time from its key to
@@ -155,7 +170,9 @@ const isWaiting = (m: Model, entry: TraceEntry): boolean =>
 const key = (m: Model, e: ClientKeyEvent): boolean => {
   catchUp(m)
   const entry = traceEntry(m, e)
+  const text = m.buf.text
   const isChanged = handle(m, e, entry)
+  if (m.buf.text !== text) entry.change = changeOf(text, m.buf.text)
   const at = clock()
   if (m.props.trace) {
     m.trace.push(entry)
@@ -176,8 +193,18 @@ const traceEntry = (m: Model, e: ClientKeyEvent): TraceEntry => {
       .join('+'),
     gap: Number.isFinite(gap) ? Math.round(gap) : -1,
     verdict: 'ignored',
+    coach: m.coach.mode,
   }
   return entry
+}
+
+const changeOf = (before: string, after: string): TraceEntry['change'] => {
+  const { from, to, length } = diff(before, after)
+  return {
+    at: from,
+    removed: before.slice(from, to).slice(0, 60),
+    added: after.slice(from, from + length).slice(0, 60),
+  }
 }
 
 const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
@@ -185,7 +212,9 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
   const command = isLocked ? undefined : commandOf(m, e)
   if (command !== undefined) {
     entry.verdict = 'command'
-    return runCommand(m, command)
+    const result = runCommand(m, command)
+    entry.did = `${command}: ${result.did}`
+    return result.isChanged
   }
   const move = isLocked ? undefined : moveOf(m, e)
   if (move !== undefined) {
@@ -220,45 +249,51 @@ const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'next', 
 const commandOf = (m: Model, e: ClientKeyEvent): Command | undefined =>
   COMMANDS.find(name => matches(m.props.keys[name], e))
 
-const runCommand = (m: Model, command: Command): boolean => {
+// Runs a command. `did` says what it did, for the trace.
+const runCommand = (m: Model, command: Command): { isChanged: boolean; did: string } => {
   const note = m.coach.note
   const isShown = m.coach.mode === 'stop' || m.coach.mode === 'offer'
+  const noNote = note === null ? 'no note' : `the note is not shown (${m.coach.mode})`
+  const done = (isChanged: boolean, did: string) => ({ isChanged, did })
   switch (command) {
     case 'undo':
-      return edit(m, B.undo(m.buf))
-    case 'redo':
-      return edit(m, B.redo(m.buf))
+    case 'redo': {
+      const buf = command === 'undo' ? B.undo(m.buf) : B.redo(m.buf)
+      return buf === m.buf ? done(false, 'nothing to do') : done(edit(m, buf), 'done')
+    }
     case 'next':
     case 'previous':
       queue(m, { type: 'section', way: command === 'next' ? 1 : -1 })
-      return false
+      return done(false, 'sent')
     case 'mode':
       queue(m, { type: 'mode' })
-      return false
+      return done(false, 'sent')
     case 'dismiss': {
       if (note === null || !isShown) {
         queue(m, { type: 'skip' })
-        return false
+        return done(false, `skip (${noNote})`)
       }
       queue(m, { type: 'note', note: note.id, action: 'dismiss' })
       m.coach = C.finishNote(m.coach, m.buf.text)
-      return true
+      return done(true, 'dismissed')
     }
     case 'accept': {
-      if (note === null || !isShown || note.fix === undefined) return false
+      if (note === null || !isShown) return done(false, noNote)
+      if (note.fix === undefined) return done(false, 'the note has no fix')
       queue(m, { type: 'note', note: note.id, action: 'accept' })
       const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
       m.coach = C.finishNote(m.coach, buf.text)
-      return edit(m, buf)
+      return done(edit(m, buf), 'applied')
     }
     case 'go': {
-      if (note === null || !isShown || note.ask === undefined) return false
+      if (note === null || !isShown) return done(false, noNote)
+      if (note.ask === undefined) return done(false, 'the note has no question')
       queue(m, { type: 'note', note: note.id, action: 'go' })
       const end = sentences(m.buf.text).find(s => s.end >= note.to)?.end ?? m.buf.text.length
       const moved = B.moveTo(m.buf, end, false)
       const buf = B.insert(moved, '\n\n', 't')
       m.coach = C.finishNote(m.coach, buf.text)
-      return edit(m, buf)
+      return done(edit(m, buf), 'opened a line')
     }
   }
 }
@@ -393,9 +428,10 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
 const hints = (m: Model): string => {
   const note = m.coach.note
   const parts: string[] = []
-  if (m.coach.mode === 'offer' && note?.fix !== undefined) parts.push(`${m.props.keys.accept} accept`)
-  if (m.coach.mode === 'offer' && note?.ask !== undefined) parts.push(`${m.props.keys.go} answer`)
-  parts.push(`${m.props.keys.dismiss} dismiss`)
+  const keys = m.props.keys
+  if (m.coach.mode === 'offer' && note?.fix !== undefined) parts.push(`${keyLabel(keys.accept)} accept`)
+  if (m.coach.mode === 'offer' && note?.ask !== undefined) parts.push(`${keyLabel(keys.go)} answer`)
+  parts.push(`${keyLabel(keys.dismiss)} dismiss`)
   return parts.join('   ')
 }
 
@@ -405,6 +441,7 @@ const STYLES: Record<Style, Record<string, unknown>> = {
   caret: { inverse: true },
   coach: { backgroundColor: ACCENT, color: 'inverseText' },
   mark: { color: ACCENT, underline: true },
+  cut: { color: ACCENT, strikethrough: true },
   select: { inverse: true, dimColor: true },
   ghost: { dimColor: true, italic: true },
   note: { dimColor: true, size: 'footnote' },

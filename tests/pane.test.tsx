@@ -168,6 +168,57 @@ describe('the coach caret', () => {
   }
 })
 
+describe('the editor keys', () => {
+  // Gives true when a Text element with `strikethrough` draws `words`.
+  const isStruck = (tree: unknown, words: string): boolean => {
+    const walk = (node: unknown): boolean => {
+      if (typeof node !== 'object' || node === null) return false
+      const element = node as Tree
+      if (element.type === 'Text' && element.props?.strikethrough === true && shown(element).includes(words)) return true
+      return childrenOf(element).some(walk)
+    }
+    return walk(tree)
+  }
+
+  for (const surface of SURFACES) {
+    test(`cmd+z undoes and cmd+shift+z redoes (${surface})`, async ($, on) => {
+      engine(on, draftOf(''))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+      for (const key of 'Hi') {
+        await ui.key({ key })
+        await ui.advance(120)
+      }
+      await ui.key({ key: 'z', meta: true })
+      await ui.advance(120)
+      expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('Hi')
+      await ui.key({ key: 'z', meta: true, shift: true })
+      await ui.advance(120)
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Hi')
+      await ui.unmount()
+    })
+
+    test(`a fix strikes through the words it replaces, and ctrl+a applies it (${surface})`, async ($, on) => {
+      const body = 'The tool is very really fast. '
+      const from = body.indexOf('very')
+      const note: Note = { id: 'n1', from, to: from + 'very really fast'.length, text: 'Cut a word.', fix: 'fast' }
+      engine(on, draftOf(body, note))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.setMotionReduced(true)
+      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      // The coach caret covers the first letter of the quote.
+      expect(isStruck(await ui.drawn({ in: 'editor' }), 'ery really fast')).toBe(true)
+      await ui.key({ key: 'a', ctrl: true })
+      await ui.advance(120)
+      const drawn = shown(await ui.drawn({ in: 'editor' }))
+      expect(drawn).toContain('The tool is fast.')
+      expect(drawn).not.toContain('really')
+      await ui.unmount()
+    })
+  }
+})
+
 describe('write_open', () => {
   // The fake file system: the folders and files that exist, and each
   // symbolic link with the path that it points at.
@@ -267,6 +318,35 @@ describe('write_open', () => {
     await $.command.run({ ...run, command: 'write', args: '' })
     expect(opens).toMatchObject([{ placement: 'full' }, {}])
     expect(opens[1]).not.toHaveProperty('placement')
+  })
+
+  test('/write --trace writes each check to the trace file', async ($, on) => {
+    files(on)
+    on('store.set', () => ({ value: undefined }))
+    const writes: { path: string; text: string }[] = []
+    on('fs.write', (_, e) => {
+      writes.push({ path: e.path, text: e.text })
+      return { value: undefined }
+    })
+    on('session.model', () => ({ value: 'the-session-model' }))
+    on('model.complete', () => {
+      const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+      return { value: { isAnswered: true as const, text: '{"answered": true, "question": "Who reads it?"}', usage } }
+    })
+    const clock = mock.clock(on)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const reply = await $.command.run({
+      origin: { kind: 'composer' as const },
+      presentation: { isFullscreen: true, columns: 150 },
+      command: 'write',
+      args: `--trace ${SAMPLE_PATH}`,
+    })
+    expect(reply).toMatchObject({ text: expect.stringContaining('writing-coach/trace.json') })
+    await clock.advance(300)
+    const trace = writes.filter(one => one.path === '/home/r/writing-coach/trace.json').at(-1)
+    expect(trace?.text).toContain('trace on: /write --trace')
+    expect(trace?.text).toContain('check: ask mode')
+    expect(trace?.text).toContain('check: shows question \\"Who reads it?\\"')
   })
 
   test('the coach asks questions first, and gives notes after the mode key', async ($, on) => {

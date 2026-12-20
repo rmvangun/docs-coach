@@ -3,8 +3,9 @@
 
 import type { Note } from './coach'
 
-// The editor commands. Each value is a key name with optional `ctrl+`,
-// `meta+` and `shift+` prefixes, as in `ctrl+a` or `pagedown`.
+// The editor commands. Each value is one or more key names, with a space
+// between them. A key name has optional `ctrl+`, `meta+` and `shift+`
+// prefixes, as in `ctrl+a` or `pagedown`. The help lines show the first.
 export type KeyMap = {
   accept: string
   dismiss: string
@@ -18,13 +19,14 @@ export type KeyMap = {
 
 // Escape, ctrl+c, ctrl+d, ctrl+o, ctrl+t and ctrl+x never reach the
 // editor, and Tab does not reach it in a full pane. On the terminal,
-// ctrl+z stops Claude Code, so undo is ctrl+u.
+// ctrl+z stops Claude Code, so undo is ctrl+u. The desktop app sends
+// cmd+z as meta+z.
 export const KEYS: KeyMap = {
   accept: 'ctrl+a',
   dismiss: 'ctrl+n',
   go: 'ctrl+g',
-  undo: 'ctrl+u',
-  redo: 'ctrl+y',
+  undo: 'ctrl+u meta+z',
+  redo: 'ctrl+y meta+shift+z',
   next: 'pagedown',
   previous: 'pageup',
   mode: 'ctrl+r',
@@ -66,7 +68,15 @@ export type TraceEntry = {
   mods: string
   // Milliseconds since the key before, on the editor's frame clock.
   gap: number
-  verdict: 'text' | 'command' | 'move' | 'multi' | 'burst' | 'locked' | 'ignored'
+  verdict: 'text' | 'command' | 'move' | 'multi' | 'burst' | 'locked' | 'ignored' | 'start' | 'note'
+  // What a command did, such as `accept: no fix`, or what the editor took
+  // in, such as a new note.
+  did?: string
+  // The mode of the coach caret when the key came.
+  coach?: string
+  // The text that the key removed and added at `at`, each cut to 60
+  // characters.
+  change?: { at: number; removed: string; added: string }
   // Milliseconds from the key to the editor's next draw, where the
   // surface has `performance.now()`.
   draw?: number
@@ -97,8 +107,17 @@ export const isSyncMessage = (data: unknown): data is SyncMessage => {
   )
 }
 
-// True when the key event matches a key name such as `ctrl+a`.
+// Gives the first key name of a KeyMap value, for a help line.
+export const keyLabel = (names: string): string => names.trim().split(/\s+/)[0] ?? ''
+
+// True when the key event matches one of the key names in `names`, such
+// as `ctrl+u meta+z`.
 export const matches = (
+  names: string,
+  e: { key: string; ctrl?: boolean; meta?: boolean; shift?: boolean },
+): boolean => names.trim().split(/\s+/).some(name => matchesOne(name, e))
+
+const matchesOne = (
   name: string,
   e: { key: string; ctrl?: boolean; meta?: boolean; shift?: boolean },
 ): boolean => {

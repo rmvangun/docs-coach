@@ -44,8 +44,10 @@ you so.
 
 Press `ctrl+r` to go to the revise mode. Each time you stop typing, the
 model gives one note on the text. The coach caret in the accent color
-reads to the note. A note can offer a fix, and only `ctrl+a` applies
-it. Press `ctrl+r` again to go back to questions.
+reads to the note. A note can offer a fix. The pane shows the words
+that the fix replaces with a line through them, and the fix after them.
+Only `ctrl+a` applies the fix, and only while the note shows it. Press
+`ctrl+r` again to go back to questions.
 
 | Key | Action |
 | --- | --- |
@@ -53,12 +55,22 @@ it. Press `ctrl+r` again to go back to questions.
 | `ctrl+n` | Skip the question, or dismiss the note |
 | `ctrl+a` | Accept the fix that the note gives |
 | `ctrl+g` | Go to the line that the note opens for your answer |
-| `ctrl+u`, `ctrl+y` | Undo, redo |
+| `ctrl+u`, `ctrl+y` | Undo, redo. On the desktop, `cmd+z` and `cmd+shift+z` also work. |
 | `pageup`, `pagedown` | Go to the previous or next section |
 
 The editor accepts typed keys only. It refuses a paste and text that
-comes faster than a person types. Writing Coach saves the draft in the
-plugin store and in `~/writing-coach/drafts/`.
+comes faster than a person types.
+
+Half a second after your last key, Writing Coach saves the draft in the
+plugin store and in `~/writing-coach/drafts/`. When you open the same
+file again, the pane shows the saved draft. Writing Coach does not
+change the file itself. To keep the draft, copy it from
+`~/writing-coach/drafts/` to the file.
+
+To record what the editor and the coach do, add `--trace`, as in
+`/write --trace README.md`. Writing Coach then writes each key, what
+the key did, and each model check to `~/writing-coach/trace.json`. Use
+the trace to report a problem.
 
 ## Develop
 

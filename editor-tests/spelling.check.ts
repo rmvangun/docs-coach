@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state'
 import aff from '../node_modules/dictionary-en/index.aff'
 import dic from '../node_modules/dictionary-en/index.dic'
 import { markdownLanguage } from '../src/editor/languages'
-import { briefWords, diagnosticsFor, findMisspellings, caretSpan, makeChecker } from '../src/editor/spelling'
+import { briefWords, diagnosticsFor, findMisspellings, caretSpan, lazyChecker, makeChecker } from '../src/editor/spelling'
 import type { Brief } from '../lib/types'
 
 const checker = makeChecker(aff, dic)
@@ -97,5 +97,20 @@ describe('the diagnostics never change the draft', () => {
 
   test('the checker offers suggestions as words only', () => {
     assert.ok(checker.suggest('wrnog').every(word => typeof word === 'string'))
+  })
+})
+
+describe('the checker load', () => {
+  test('loads once, and loads again after a failure', async () => {
+    let calls = 0
+    const next = lazyChecker(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('The server did not answer.')
+      return checker
+    })
+    assert.equal(await next(), undefined)
+    assert.equal(await next(), checker)
+    assert.equal(await next(), checker)
+    assert.equal(calls, 2)
   })
 })

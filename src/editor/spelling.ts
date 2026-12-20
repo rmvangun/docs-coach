@@ -171,14 +171,23 @@ export const diagnosticsFor = (
 
 // ---- the extension -------------------------------------------------------
 
-let checker: Promise<Checker | undefined> | undefined
-
-// Loads the word list on the first check, after the page has drawn. The
-// result is `undefined` when the load fails, and the check stays off.
-const checkerOf = (): Promise<Checker | undefined> => {
-  checker ??= new Promise<void>(resolve => setTimeout(resolve, 0)).then(loadChecker).catch(() => undefined)
-  return checker
+// Gives a function that loads the checker once, after the page has drawn.
+// It answers `undefined` when the load fails, and the check stays off for
+// that run. The next run loads again, so a short server fault heals itself.
+export const lazyChecker = (load: () => Promise<Checker>): (() => Promise<Checker | undefined>) => {
+  let pending: Promise<Checker | undefined> | undefined
+  return () => {
+    pending ??= new Promise<void>(resolve => setTimeout(resolve, 0))
+      .then(load)
+      .catch(() => {
+        pending = undefined
+        return undefined
+      })
+    return pending
+  }
 }
+
+const checkerOf = lazyChecker(loadChecker)
 
 const knownCache = new WeakMap<Brief, Set<string>>()
 const knownOf = (brief: Brief): Set<string> => {

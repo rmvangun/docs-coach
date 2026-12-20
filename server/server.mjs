@@ -306,6 +306,7 @@ var stateOf = (doc) => ({
   skippedQuestions: doc.draft.skippedQuestions,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash
 });
+var errorText = (error) => error instanceof Error ? error.message : "The check failed.";
 var scheduleCoverage = (doc) => {
   if (doc.coverTimer !== void 0) clearTimeout(doc.coverTimer);
   const wait = Math.max(COVER_PAUSE_MS, doc.lastCheckAt + COVER_GAP_MS - Date.now());
@@ -331,6 +332,8 @@ var checkCoverage = async (doc) => {
     } else {
       send(doc, "problem", { what: "coverage", error: answer.ok ? "The answer is not valid." : answer.error });
     }
+  } catch (error) {
+    send(doc, "problem", { what: "coverage", error: errorText(error) });
   } finally {
     doc.isChecking = false;
     send(doc, "idle", { what: "coverage" });
@@ -366,6 +369,8 @@ var review = async (doc, body) => {
       } else {
         send(doc, "problem", { what: "review", error: answer.ok ? "The answer is not valid." : answer.error });
       }
+    } catch (error) {
+      send(doc, "problem", { what: "review", error: errorText(error) });
     } finally {
       doc.gate.finish();
     }
@@ -386,13 +391,23 @@ var save = async (doc, text) => {
     doc.isSaving = false;
   }
 };
+var BodyTooBig = class extends Error {
+};
 var readBody = (req) => new Promise((resolve, reject) => {
-  let body = "";
-  req.on("data", (chunk) => {
-    body += chunk.toString("utf8");
-    if (body.length > BODY_MAX) reject(new Error("The body is too big."));
-  });
-  req.on("end", () => resolve(body));
+  const parts = [];
+  let size = 0;
+  const onData = (chunk) => {
+    size += chunk.length;
+    if (size > BODY_MAX) {
+      req.off("data", onData);
+      req.pause();
+      reject(new BodyTooBig("The body is too big."));
+      return;
+    }
+    parts.push(chunk);
+  };
+  req.on("data", onData);
+  req.on("end", () => resolve(Buffer.concat(parts).toString("utf8")));
   req.on("error", reject);
 });
 var json = (res, status, value) => {
@@ -438,7 +453,12 @@ var handle = async (req, res) => {
   let body;
   try {
     body = JSON.parse(await readBody(req));
-  } catch {
+  } catch (error) {
+    if (error instanceof BodyTooBig) {
+      res.writeHead(413, { "content-type": "text/plain", connection: "close" });
+      res.end("The body is too big.", () => req.destroy());
+      return;
+    }
     return deny(400, "The body is not valid JSON.");
   }
   if (url.pathname === "/api/text") {

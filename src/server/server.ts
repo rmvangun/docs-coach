@@ -159,6 +159,8 @@ const stateOf = (doc: Doc) => ({
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
 })
 
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : 'The check failed.')
+
 // ---- coverage -----------------------------------------------------------
 
 const scheduleCoverage = (doc: Doc): void => {
@@ -189,6 +191,8 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
     } else {
       send(doc, 'problem', { what: 'coverage', error: answer.ok ? 'The answer is not valid.' : answer.error })
     }
+  } catch (error) {
+    send(doc, 'problem', { what: 'coverage', error: errorText(error) })
   } finally {
     doc.isChecking = false
     send(doc, 'idle', { what: 'coverage' })
@@ -230,6 +234,8 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
       } else {
         send(doc, 'problem', { what: 'review', error: answer.ok ? 'The answer is not valid.' : answer.error })
       }
+    } catch (error) {
+      send(doc, 'problem', { what: 'review', error: errorText(error) })
     } finally {
       doc.gate.finish()
     }
@@ -256,14 +262,26 @@ const save = async (doc: Doc, text: string): Promise<{ ok: true } | { ok: false;
 
 // ---- http ---------------------------------------------------------------
 
+class BodyTooBig extends Error {}
+
+// Reads the body as bytes and stops at BODY_MAX: the request stops
+// delivering data, and the promise settles once.
 const readBody = (req: http.IncomingMessage): Promise<string> =>
   new Promise((resolve, reject) => {
-    let body = ''
-    req.on('data', (chunk: Buffer) => {
-      body += chunk.toString('utf8')
-      if (body.length > BODY_MAX) reject(new Error('The body is too big.'))
-    })
-    req.on('end', () => resolve(body))
+    const parts: Buffer[] = []
+    let size = 0
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length
+      if (size > BODY_MAX) {
+        req.off('data', onData)
+        req.pause()
+        reject(new BodyTooBig('The body is too big.'))
+        return
+      }
+      parts.push(chunk)
+    }
+    req.on('data', onData)
+    req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')))
     req.on('error', reject)
   })
 
@@ -317,7 +335,12 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   let body: Record<string, unknown>
   try {
     body = JSON.parse(await readBody(req)) as Record<string, unknown>
-  } catch {
+  } catch (error) {
+    if (error instanceof BodyTooBig) {
+      res.writeHead(413, { 'content-type': 'text/plain', connection: 'close' })
+      res.end('The body is too big.', () => req.destroy())
+      return
+    }
     return deny(400, 'The body is not valid JSON.')
   }
 

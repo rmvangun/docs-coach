@@ -13,7 +13,7 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import { isQuoted, parseBrief } from '../lib/brief'
-import { COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
+import { BLOCK_MARK, COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
 import { firstFree, isLocalPath, isUrl, type RawLink } from '../lib/links'
 import { noteProblem } from '../lib/notes'
@@ -242,7 +242,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
     const reply = await $.model.complete({
       model,
       system: COVER_SYSTEM,
-      prompt: coverPrompt(brief.brief, proseOf(request.text)),
+      prompt: coverPrompt(brief.brief, proseOf(request.text, BLOCK_MARK)),
       maxTokens: 1200,
       effort: 'low',
       timeoutMs: 40_000,

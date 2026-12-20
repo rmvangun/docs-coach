@@ -20,6 +20,8 @@ const briefText = (brief: Brief): string =>
 
 const clip = (text: string): string => (text.length > TEXT_MAX ? text.slice(-TEXT_MAX) : text)
 
+export const BLOCK_MARK = '[code block]'
+
 export const COVER_SYSTEM = [
   'You check a draft that a person writes against a list of topics. For each topic,',
   'say how much of it the draft tells the reader.',
@@ -39,6 +41,10 @@ export const COVER_SYSTEM = [
   'If the draft holds every fact of the topic, the state is "covered". For "check", at most',
   '160 characters that name the detail to check. Never write a sentence that the person could',
   'copy into the draft.',
+  '',
+  `The line "${BLOCK_MARK}" marks a code block that the draft holds. The block is not part of`,
+  'the text that you judge, so it does not tell the reader a fact. Do not say that the draft',
+  'lacks a block; say what the person still has to write in their own words.',
   '',
   'Judge only the text that you get. Write no text for the person. Give one entry for each',
   'topic of the list.',

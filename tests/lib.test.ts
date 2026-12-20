@@ -386,6 +386,15 @@ describe('text', () => {
     expect(prose).not.toContain('Title')
     expect(prose).not.toContain('npm i')
   })
+
+  test('a block mark shows where a block was, and keeps the lines', async () => {
+    const text = 'Then run:\n\n```sh\nnpm i\n```\n\nDone.'
+    const marked = proseOf(text, '[code block]')
+    expect(marked).toContain('[code block]')
+    expect(marked).not.toContain('npm i')
+    expect(marked.split('\n')).toHaveLength(text.split('\n').length)
+    expect(proseOf(text)).not.toContain('[code block]')
+  })
 })
 
 describe('paths', () => {

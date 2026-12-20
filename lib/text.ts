@@ -95,8 +95,9 @@ export const longestSharedRun = (a: string, b: string): number => {
 // Gives `text` without heading lines and fenced code blocks. Each removed
 // line leaves a blank line, so that the paragraphs stay apart. The coach
 // reads this text, because a header or a block that the editor inserted
-// is not the person's own words.
-export const proseOf = (text: string): string => {
+// is not the person's own words. With `blockMark`, the opening line of each
+// removed block becomes that mark, so a reader sees that a block is there.
+export const proseOf = (text: string, blockMark = ''): string => {
   let fence: string | undefined
   return text
     .split('\n')
@@ -108,7 +109,7 @@ export const proseOf = (text: string): string => {
       }
       if (mark !== undefined) {
         fence = mark
-        return ''
+        return blockMark
       }
       return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? '' : line
     })

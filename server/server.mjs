@@ -83,7 +83,7 @@ var parseCode = (value) => {
 var hasHeading = (doc, heading) => doc.split("\n").some((line) => line.trim() === heading.trim());
 
 // lib/text.ts
-var proseOf = (text) => {
+var proseOf = (text, blockMark = "") => {
   let fence;
   return text.split("\n").map((line) => {
     const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1];
@@ -93,7 +93,7 @@ var proseOf = (text) => {
     }
     if (mark !== void 0) {
       fence = mark;
-      return "";
+      return blockMark;
     }
     return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? "" : line;
   }).join("\n");

@@ -443,10 +443,15 @@ const moveOf = (m: Model, e: ClientKeyEvent): Buffer | undefined => {
   }
 }
 
+// Names that hosts give the return key.
+const RETURN_KEYS = new Set(['return', 'enter', '\r', '\n', '\r\n'])
+
 // Gives the text that a key types, or undefined for a key that types none.
+// `ctrl+j` also types a line break, for a host that keeps the return key.
 const textOf = (e: ClientKeyEvent): string | undefined => {
+  if (e.ctrl === true && e.meta !== true && e.key.toLowerCase() === 'j') return '\n'
   if (e.ctrl === true || e.meta === true) return undefined
-  if (e.key === 'return' || e.key === 'enter') return '\n'
+  if (RETURN_KEYS.has(e.key.toLowerCase())) return '\n'
   if (e.key === 'space') return ' '
   if (isSpecial(e.key)) return undefined
   if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(e.key)) return undefined

@@ -64,6 +64,7 @@ questions.
 | `ctrl+a` | Accept the fix that the note gives. When the note asks a question, open a line for your answer. |
 | `ctrl+u`, `ctrl+y` | Undo, redo. On the desktop, `cmd+z` and `cmd+shift+z` also work. |
 | `pageup`, `pagedown` | Go to the previous or next section |
+| `return`, `ctrl+j` | Start a new line. Use `ctrl+j` where the app keeps `return`. |
 
 In both modes the coach looks for names that a reader can follow, such
 as a tool, a project, or a file next to the doc. It checks each link

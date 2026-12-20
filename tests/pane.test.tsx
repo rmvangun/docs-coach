@@ -251,6 +251,41 @@ describe('the return key', () => {
       expect(rows[2]).toStartWith('onto')
       await ui.unmount()
     })
+
+    for (const key of [{ key: 'return' }, { key: 'Enter' }, { key: '\r' }, { key: 'j', ctrl: true as const }]) {
+      test(`${JSON.stringify(key)} at the start of a line moves the line down (${surface})`, async ($, on) => {
+        engine(on, draftOf('One.\nTwo.'))
+        const ui = await $.ui.mount({ ...PANE, surface })
+        await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+        await ui.advance(20)
+        await ui.pointer({ type: 'down', x: 0, y: 1, button: 'left', in: 'editor' })
+        await ui.pointer({ type: 'up', x: 0, y: 1, button: 'left', in: 'editor' })
+        await ui.advance(200)
+        await ui.key(key)
+        await ui.advance(200)
+        const rows = rowsOf(await ui.drawn({ in: 'editor' }))
+        expect(rows[0]).toBe('One.')
+        expect(rows[1]?.trim()).toBe('')
+        expect(rows[2]).toStartWith('Two.')
+        await ui.unmount()
+      })
+    }
+
+    test(`return at the start of the doc moves the first line down (${surface})`, async ($, on) => {
+      engine(on, draftOf('One.\nTwo.'))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      await ui.pointer({ type: 'down', x: 0, y: 0, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 0, y: 0, button: 'left', in: 'editor' })
+      await ui.advance(200)
+      await ui.key({ key: 'return' })
+      await ui.advance(200)
+      const rows = rowsOf(await ui.drawn({ in: 'editor' }))
+      expect(rows[0]?.trim()).toBe('')
+      expect(rows[1]).toStartWith('One.')
+      await ui.unmount()
+    })
   }
 })
 

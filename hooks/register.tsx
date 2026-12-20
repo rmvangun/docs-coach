@@ -176,8 +176,8 @@ export const register: Register = on => {
     return {}
   })
 
-  // Writes each press and focus move on the pane to the trace. The desktop
-  // app does not give the return key to the editor, and these show where it goes.
+  // Writes each press and focus move on the pane to the trace, to show which
+  // keys the host keeps from the editor.
   on('ui.press', { requestId: PANE }, async ($, e, next) => {
     await log($, `press: ${e.element} on ${e.surface}`)
     return next(e)
@@ -360,10 +360,9 @@ const hint = (open: Draft, isTerminal: boolean): string => {
   const keys = `${keyLabel(map.previous)}/${keyLabel(map.next)} section  ${undo}`
   const mode = keyLabel(map.mode)
   const dismiss = keyLabel(map.dismiss)
-  const line = isTerminal ? '' : 'ctrl+j new line  '
   return open.mode === 'ask'
-    ? `Answer each question in the text, in your own words.  ${dismiss} skip  ${mode} notes  ${line}${keys}`
-    : `The coach gives notes on the text.  ${dismiss} dismiss  ${mode} questions  ${line}${keys}`
+    ? `Answer each question in the text, in your own words.  ${dismiss} skip  ${mode} notes  ${keys}`
+    : `The coach gives notes on the text.  ${dismiss} dismiss  ${mode} questions  ${keys}`
 }
 
 // The trace: with `/write --trace` or WRITING_COACH_TRACE=1, the editor

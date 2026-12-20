@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Writing Coach</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 14px; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; gap: 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid #8885; }
+  header #path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; font-size: 12px; }
+  header #status { font-size: 12px; opacity: .85; }
+  main { flex: 1; display: grid; grid-template-columns: 60fr 40fr; min-height: 0; }
+  #editor { min-height: 0; border-right: 1px solid #8885; }
+  .cm-editor { height: 100%; font-size: 16px; }
+  .cm-scroller { overflow: auto; line-height: 1.6; padding: 12px 8px; }
+  .cm-content { max-width: 46rem; }
+  .cm-editor.cm-focused { outline: none; }
+  .cm-note-quote { text-decoration: underline wavy #c28a00; text-underline-offset: 3px; }
+  .ghost { margin: 12px 0 0 6px; padding: 8px 10px; border: 1px dashed #8889; border-radius: 6px; opacity: .6; cursor: pointer; }
+  .ghost pre { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+  .ghost-hint { margin-top: 6px; font-size: 11px; opacity: .8; }
+  .ghost-selected { opacity: 1; border-style: solid; border-color: #4a8cff; }
+  aside { overflow: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 16px; }
+  aside h2.cap { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .65; }
+  .question-text { font-size: 16px; margin: 0 0 6px; }
+  .meta { margin: 2px 0 6px; font-size: 11px; opacity: .65; }
+  .topics { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .topic { padding: 6px 8px; border: 1px solid #8885; border-radius: 6px; }
+  .topic-head { display: flex; justify-content: space-between; gap: 8px; }
+  .topic-state { font-size: 12px; opacity: .8; }
+  .state-covered .topic-state { color: #2e7d32; }
+  .state-check .topic-state { color: #b26a00; }
+  .state-skipped { opacity: .6; }
+  .detail { margin: 4px 0; font-size: 12px; }
+  .note { padding: 8px; border: 1px solid #c28a0088; border-radius: 6px; margin-bottom: 8px; }
+  .note p { margin: 0 0 4px; }
+  .done { font-size: 12px; color: #2e7d32; }
+  .btn { font: inherit; padding: 3px 10px; border: 1px solid #8887; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
+  .btn.small { font-size: 12px; padding: 1px 8px; }
+  .btn:hover { background: #8883; }
+</style>
+</head>
+<body>
+<header>
+  <span id="path"></span>
+  <span id="status" role="status" aria-live="polite"></span>
+  <button id="save" class="btn" type="button">Saved</button>
+</header>
+<main>
+  <div id="editor"></div>
+  <aside>
+    <section id="question"></section>
+    <section id="coverage"></section>
+    <section id="notes"></section>
+  </aside>
+</main>
+<script type="module">/*BUNDLE*/</script>
+</body>
+</html>

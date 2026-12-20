@@ -1,0 +1,436 @@
+// The editor server. Claude Code starts it as a stdio MCP server with no
+// tools of its own. It serves the editor page on 127.0.0.1, keeps the draft
+// of each document, and passes each model check and each save to the hooks
+// module through the spool. The server has no API key and no model.
+
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { parseBrief } from '../../lib/brief'
+import { applyCoverage, initStatuses, markHeadings, setSkipped } from '../../lib/coverage'
+import { GATE, NoteGate } from '../../lib/notes'
+import { draftName, hashText } from '../../lib/paths'
+import type { Answer, OpenRequest, Request } from '../../lib/spool'
+import { proseOf } from '../../lib/text'
+import type { Brief, TopicStatus } from '../../lib/types'
+import { readDraft, writeDraft, type Draft } from './store'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = process.env.CLAUDE_PLUGIN_ROOT ?? path.resolve(HERE, '..')
+const SESSION = (process.env.CLAUDE_CODE_SESSION_ID ?? 'nosession').replace(/[^\w-]/g, '')
+const DATA = process.env.CLAUDE_PLUGIN_DATA ?? path.join(os.homedir(), '.claude', 'plugins', 'data', 'writing-coach')
+const SPOOL = path.join(ROOT, 'spool', SESSION)
+
+const BODY_MAX = 3_000_000
+const COVER_PAUSE_MS = 3000
+const COVER_GAP_MS = 8000
+const COVER_MIN_CHARS = 20
+const WAIT_MODEL_MS = 70_000
+const WAIT_SAVE_MS = 15_000
+
+fs.mkdirSync(SPOOL, { recursive: true })
+
+const token = crypto.randomBytes(16).toString('hex')
+let port = 0
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+const isSame = (a: string | null, b: string): boolean => {
+  const left = Buffer.from(a ?? '')
+  const right = Buffer.from(b)
+  return left.length === right.length && crypto.timingSafeEqual(left, right)
+}
+
+// ---- the spool ----------------------------------------------------------
+
+const writeAtomic = (file: string, value: unknown): void => {
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value))
+  fs.renameSync(`${file}.tmp`, file)
+}
+
+// Sends a request to the hooks module and waits for its answer.
+const ask = async (request: Request, timeoutMs: number): Promise<Answer> => {
+  const reply = path.join(SPOOL, `rep-${request.id}.json`)
+  writeAtomic(path.join(SPOOL, `req-${request.id}.json`), request)
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    if (fs.existsSync(reply)) {
+      try {
+        const answer = JSON.parse(fs.readFileSync(reply, 'utf8')) as Answer
+        fs.rmSync(reply, { force: true })
+        return answer
+      } catch {
+        // The file is not complete yet. Read it again.
+      }
+    }
+    await sleep(100)
+  }
+  fs.rmSync(path.join(SPOOL, `req-${request.id}.json`), { force: true })
+  return { id: request.id, ok: false, error: 'The plugin did not answer. Check that the session still runs.' }
+}
+
+const newId = (kind: string): string => `${kind}-${crypto.randomBytes(5).toString('hex')}`
+
+// ---- documents ----------------------------------------------------------
+
+type Doc = {
+  key: string
+  path: string
+  abs: string
+  brief: Brief
+  draft: Draft
+  gate: NoteGate
+  clients: Set<http.ServerResponse>
+  lastChecked: string
+  lastCheckAt: number
+  isChecking: boolean
+  coverTimer: NodeJS.Timeout | undefined
+  isSaving: boolean
+}
+
+const docs = new Map<string, Doc>()
+
+const send = (doc: Doc, event: string, data: unknown): void => {
+  const message = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+  for (const client of doc.clients) client.write(message)
+}
+
+const persist = (doc: Doc): void => {
+  try {
+    writeDraft(DATA, doc.draft)
+  } catch {
+    // The draft copy is a convenience. A failed write must not stop the editor.
+  }
+}
+
+const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
+  const parsed = parseBrief(request.brief)
+  if (!parsed.isValid) return { error: parsed.reason }
+  const key = draftName(request.abs)
+  const old = docs.get(key)
+  const fileText = request.text
+  const kept = old?.draft ?? readDraft(DATA, request.abs, fileText)
+  const draft: Draft = {
+    abs: request.abs,
+    baseHash: hashText(fileText ?? ''),
+    text: kept?.text ?? fileText ?? '',
+    brief: parsed.brief,
+    statuses: initStatuses(parsed.brief, kept?.statuses ?? []),
+    skippedQuestions: kept?.skippedQuestions ?? [],
+    tried: kept?.tried ?? [],
+  }
+  // The file changed outside the editor since the doc was open: start again from the file.
+  if (old !== undefined && old.draft.baseHash !== draft.baseHash) draft.text = fileText ?? ''
+  draft.statuses = markHeadings(draft.statuses, parsed.brief, draft.text)
+  const doc: Doc = old ?? {
+    key,
+    path: request.path,
+    abs: request.abs,
+    brief: parsed.brief,
+    draft,
+    gate: new NoteGate(GATE),
+    clients: new Set(),
+    lastChecked: '',
+    lastCheckAt: 0,
+    isChecking: false,
+    coverTimer: undefined,
+    isSaving: false,
+  }
+  doc.path = request.path
+  doc.brief = parsed.brief
+  doc.draft = draft
+  docs.set(key, doc)
+  persist(doc)
+  scheduleCoverage(doc)
+  send(doc, 'state', stateOf(doc))
+  return { url: `http://127.0.0.1:${port}/?t=${token}&d=${key}` }
+}
+
+const stateOf = (doc: Doc) => ({
+  path: doc.path,
+  text: doc.draft.text,
+  brief: doc.brief,
+  statuses: doc.draft.statuses,
+  skippedQuestions: doc.draft.skippedQuestions,
+  isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
+})
+
+// ---- coverage -----------------------------------------------------------
+
+const scheduleCoverage = (doc: Doc): void => {
+  if (doc.coverTimer !== undefined) clearTimeout(doc.coverTimer)
+  const wait = Math.max(COVER_PAUSE_MS, doc.lastCheckAt + COVER_GAP_MS - Date.now())
+  doc.coverTimer = setTimeout(() => void checkCoverage(doc), wait)
+}
+
+const checkCoverage = async (doc: Doc): Promise<void> => {
+  doc.coverTimer = undefined
+  const text = doc.draft.text
+  if (doc.isChecking) return scheduleCoverage(doc)
+  if (text === doc.lastChecked || proseOf(text).trim().length < COVER_MIN_CHARS) return
+  doc.isChecking = true
+  doc.lastCheckAt = Date.now()
+  send(doc, 'busy', { what: 'coverage' })
+  try {
+    const answer = await ask({ id: newId('cov'), kind: 'coverage', brief: doc.brief, text }, WAIT_MODEL_MS)
+    if (answer.ok && answer.kind === 'coverage') {
+      doc.lastChecked = text
+      // Read the reply against the text that it checked. Later typing
+      // moves the evidence, so a stale reply may lose a state, never gain one.
+      const replies = answer.topics as Parameters<typeof applyCoverage>[1]
+      const next = applyCoverage(doc.draft.statuses, replies, doc.draft.text)
+      doc.draft.statuses = markHeadings(next, doc.brief, doc.draft.text)
+      persist(doc)
+      send(doc, 'statuses', { statuses: doc.draft.statuses })
+    } else {
+      send(doc, 'problem', { what: 'coverage', error: answer.ok ? 'The answer is not valid.' : answer.error })
+    }
+  } finally {
+    doc.isChecking = false
+    send(doc, 'idle', { what: 'coverage' })
+    if (doc.draft.text !== doc.lastChecked) scheduleCoverage(doc)
+  }
+}
+
+// ---- review -------------------------------------------------------------
+
+const linkedNames = (doc: Doc): string[] => {
+  const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map(one => one[1] ?? '')
+  return [...new Set([...names, ...doc.draft.tried])].slice(-60)
+}
+
+type ReviewBody = { paragraph: string; before: string; visible: number }
+
+const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
+  const now = Date.now()
+  if (!doc.gate.canAsk(now, body.visible)) return false
+  doc.gate.start(now)
+  void (async () => {
+    try {
+      const answer = await ask(
+        {
+          id: newId('rev'),
+          kind: 'review',
+          abs: doc.abs,
+          brief: doc.brief,
+          paragraph: body.paragraph,
+          before: body.before,
+          linked: linkedNames(doc),
+        },
+        WAIT_MODEL_MS,
+      )
+      if (answer.ok && answer.kind === 'review') {
+        doc.draft.tried = [...doc.draft.tried, ...answer.links.map(one => one.text)].slice(-60)
+        persist(doc)
+        send(doc, 'review', { paragraph: body.paragraph, note: answer.note, links: answer.links })
+      } else {
+        send(doc, 'problem', { what: 'review', error: answer.ok ? 'The answer is not valid.' : answer.error })
+      }
+    } finally {
+      doc.gate.finish()
+    }
+  })()
+  return true
+}
+
+// ---- save ---------------------------------------------------------------
+
+const save = async (doc: Doc, text: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+  if (doc.isSaving) return { ok: false, error: 'A save is running.' }
+  doc.isSaving = true
+  try {
+    const answer = await ask({ id: newId('save'), kind: 'save', abs: doc.abs, text }, WAIT_SAVE_MS)
+    if (!answer.ok) return { ok: false, error: answer.error }
+    doc.draft.text = text
+    doc.draft.baseHash = hashText(text)
+    persist(doc)
+    return { ok: true }
+  } finally {
+    doc.isSaving = false
+  }
+}
+
+// ---- http ---------------------------------------------------------------
+
+const readBody = (req: http.IncomingMessage): Promise<string> =>
+  new Promise((resolve, reject) => {
+    let body = ''
+    req.on('data', (chunk: Buffer) => {
+      body += chunk.toString('utf8')
+      if (body.length > BODY_MAX) reject(new Error('The body is too big.'))
+    })
+    req.on('end', () => resolve(body))
+    req.on('error', reject)
+  })
+
+const json = (res: http.ServerResponse, status: number, value: unknown): void => {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  res.end(JSON.stringify(value))
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string'
+
+const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
+  const url = new URL(req.url ?? '/', 'http://x')
+  const deny = (status: number, message: string): void => {
+    res.writeHead(status, { 'content-type': 'text/plain' })
+    res.end(message)
+  }
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`]
+  if (!hosts.includes(req.headers.host ?? '')) return deny(403, 'The host is not allowed.')
+  const origin = req.headers.origin
+  if (origin !== undefined && !hosts.some(host => origin === `http://${host}`)) return deny(403, 'The origin is not allowed.')
+  if (!isSame(url.searchParams.get('t'), token)) return deny(401, 'A token is required.')
+  const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }
+
+  if (url.pathname === '/' && req.method === 'GET') {
+    res.writeHead(200, {
+      ...headers,
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
+    })
+    return void res.end(fs.readFileSync(path.join(HERE, 'editor.html')))
+  }
+
+  const doc = docs.get(url.searchParams.get('d') ?? '')
+  if (doc === undefined) return deny(404, 'This document is not open.')
+
+  if (url.pathname === '/api/doc' && req.method === 'GET') return json(res, 200, stateOf(doc))
+
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    res.writeHead(200, { ...headers, 'content-type': 'text/event-stream', connection: 'keep-alive' })
+    res.write('retry: 2000\n\n')
+    doc.clients.add(res)
+    const beat = setInterval(() => res.write(': beat\n\n'), 15_000)
+    req.on('close', () => {
+      clearInterval(beat)
+      doc.clients.delete(res)
+    })
+    return
+  }
+
+  if (req.method !== 'POST') return deny(404, 'Not found.')
+  let body: Record<string, unknown>
+  try {
+    body = JSON.parse(await readBody(req)) as Record<string, unknown>
+  } catch {
+    return deny(400, 'The body is not valid JSON.')
+  }
+
+  if (url.pathname === '/api/text') {
+    if (!isString(body.text)) return deny(400, 'text is required.')
+    doc.draft.text = body.text
+    doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text)
+    persist(doc)
+    scheduleCoverage(doc)
+    return json(res, 200, { ok: true, statuses: doc.draft.statuses })
+  }
+  if (url.pathname === '/api/topic') {
+    if (!isString(body.id) || typeof body.skipped !== 'boolean') return deny(400, 'id and skipped are required.')
+    doc.draft.statuses = setSkipped(doc.draft.statuses, body.id, body.skipped)
+    persist(doc)
+    return json(res, 200, { ok: true, statuses: doc.draft.statuses })
+  }
+  if (url.pathname === '/api/question') {
+    if (!isString(body.id) || typeof body.skipped !== 'boolean') return deny(400, 'id and skipped are required.')
+    const rest = doc.draft.skippedQuestions.filter(one => one !== body.id)
+    doc.draft.skippedQuestions = body.skipped ? [...rest, body.id] : rest
+    persist(doc)
+    return json(res, 200, { ok: true, skippedQuestions: doc.draft.skippedQuestions })
+  }
+  if (url.pathname === '/api/review') {
+    if (!isString(body.paragraph) || !isString(body.before) || typeof body.visible !== 'number') {
+      return deny(400, 'paragraph, before, and visible are required.')
+    }
+    const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible })
+    return json(res, 200, { ok: true, isAccepted })
+  }
+  if (url.pathname === '/api/save') {
+    if (!isString(body.text)) return deny(400, 'text is required.')
+    return json(res, 200, await save(doc, body.text))
+  }
+  deny(404, 'Not found.')
+}
+
+const server = http.createServer((req, res) => {
+  handle(req, res).catch(() => {
+    if (!res.headersSent) res.writeHead(500)
+    res.end()
+  })
+})
+await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+port = (server.address() as { port: number }).port
+
+// The hooks module writes `open-<key>.json` when `write_open` runs. The
+// server answers with `url-<key>.json`.
+setInterval(() => {
+  let names: string[] = []
+  try {
+    names = fs.readdirSync(SPOOL)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const match = /^open-([\w-]+)\.json$/.exec(name)
+    if (match === null) continue
+    const file = path.join(SPOOL, name)
+    let answer: { url: string } | { error: string }
+    try {
+      answer = openDoc(JSON.parse(fs.readFileSync(file, 'utf8')) as OpenRequest)
+      fs.rmSync(file, { force: true })
+    } catch (error) {
+      fs.rmSync(file, { force: true })
+      answer = { error: error instanceof Error ? error.message : 'The request failed.' }
+    }
+    writeAtomic(path.join(SPOOL, `url-${match[1]}.json`), answer)
+  }
+}, 50)
+
+// ---- stdio MCP ----------------------------------------------------------
+// The server has no tools. It answers the handshake so that Claude Code
+// keeps it running.
+
+const reply = (message: unknown): void => void process.stdout.write(`${JSON.stringify(message)}\n`)
+let buffer = ''
+process.stdin.on('data', (chunk: Buffer) => {
+  buffer += chunk.toString('utf8')
+  for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
+    const line = buffer.slice(0, end)
+    buffer = buffer.slice(end + 1)
+    if (line.trim() === '') continue
+    let message: { id?: number | string; method?: string; params?: { protocolVersion?: string } }
+    try {
+      message = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (message.id === undefined) continue
+    if (message.method === 'initialize') {
+      reply({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: {
+          protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'editor', version: '0.1.0' },
+        },
+      })
+    } else if (message.method === 'tools/list') {
+      reply({ jsonrpc: '2.0', id: message.id, result: { tools: [] } })
+    } else {
+      reply({ jsonrpc: '2.0', id: message.id, result: {} })
+    }
+  }
+})
+
+const quit = (): void => {
+  fs.rmSync(SPOOL, { recursive: true, force: true })
+  process.exit(0)
+}
+process.stdin.on('end', quit)
+process.on('SIGTERM', quit)
+process.on('SIGINT', quit)

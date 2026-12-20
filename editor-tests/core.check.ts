@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import { history, isolateHistory, undo, redo } from '@codemirror/commands'
+import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
+
+import {
+  addNoteEffect,
+  dismissNoteEffect,
+  editRules,
+  ghostOf,
+  linkSpec,
+  markOf,
+  modelField,
+  notesField,
+  questionOf,
+  scaffoldSpec,
+  setModel,
+} from '../src/editor/core'
+import { makeNote } from '../lib/notes'
+import type { Brief, TopicStatus } from '../lib/types'
+
+const brief: Brief = {
+  topics: [
+    {
+      id: 'install',
+      title: 'Install',
+      source: 'README.md',
+      level: 'required',
+      facts: [],
+      heading: '## Install',
+      code: { lang: 'bash', text: 'npm ci' },
+    },
+    { id: 'use', title: 'Use', source: 'README.md', level: 'suggested', facts: [] },
+  ],
+}
+const open = (id: string): TopicStatus => ({ id, state: 'open', skipped: false, headingAdded: false, detail: '' })
+
+type Harness = { state: EditorState; refused: string[] }
+
+const make = (doc: string): Harness => {
+  const refused: string[] = []
+  const first = EditorState.create({ doc, extensions: [modelField, notesField, editRules(r => refused.push(r)), history()] })
+  const model = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [] }
+  return { state: first.update({ effects: setModel.of(model) }).state, refused }
+}
+const apply = (h: Harness, spec: TransactionSpec): void => {
+  h.state = h.state.update(spec).state
+}
+const run = (h: Harness, command: (target: { state: EditorState; dispatch: (tr: Transaction) => void }) => boolean): boolean =>
+  command({ state: h.state, dispatch: tr => (h.state = tr.state) })
+
+describe('typing and refused changes', () => {
+  test('typing and deleting are allowed', () => {
+    const h = make('Hello')
+    apply(h, { changes: { from: 5, insert: '!' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.equal(h.state.doc.toString(), 'Hello!')
+    apply(h, { changes: { from: 5, to: 6 }, annotations: Transaction.userEvent.of('delete.backward') })
+    assert.equal(h.state.doc.toString(), 'Hello')
+    assert.deepEqual(h.refused, [])
+  })
+
+  test('a paste is refused and the text stays', () => {
+    const h = make('Hello')
+    apply(h, { changes: { from: 5, insert: ' pasted text' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.toString(), 'Hello')
+    assert.equal(h.refused.length, 1)
+  })
+
+  test('a drop and a change with no user event are refused', () => {
+    const h = make('Hello')
+    apply(h, { changes: { from: 0, insert: 'x' }, annotations: Transaction.userEvent.of('input.drop') })
+    apply(h, { changes: { from: 0, insert: 'x' } })
+    assert.equal(h.state.doc.toString(), 'Hello')
+    assert.equal(h.refused.length, 2)
+  })
+
+  test('one typing event that adds a long text is refused', () => {
+    const h = make('')
+    apply(h, { changes: { from: 0, insert: 'a'.repeat(500) }, annotations: Transaction.userEvent.of('input.type') })
+    assert.equal(h.state.doc.toString(), '')
+  })
+
+  test('a scaffold mark with other text is refused', () => {
+    const h = make('Hello')
+    apply(h, { changes: { from: 5, insert: '\n\n## Other\n' }, annotations: markOf.of('scaffold') })
+    assert.equal(h.state.doc.toString(), 'Hello')
+  })
+})
+
+describe('scaffold', () => {
+  test('the ghost block is not in the text', () => {
+    const h = make('I wrote this.')
+    assert.equal(h.state.doc.toString(), 'I wrote this.')
+    assert.equal(questionOf(h.state)?.id, 'install')
+    const ghost = ghostOf(h.state)
+    assert.ok(ghost?.text.includes('## Install'))
+    assert.ok(ghost?.text.includes('npm ci'))
+  })
+
+  test('accept adds the block as one step and one undo removes it', () => {
+    const h = make('I wrote this.')
+    const spec = scaffoldSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    const added = h.state.doc.toString()
+    assert.ok(added.includes('## Install') && added.includes('```bash\nnpm ci\n```'))
+    assert.equal(h.refused.length, 0)
+    assert.equal(h.state.selection.main.head, h.state.doc.length)
+    assert.equal(ghostOf(h.state), undefined)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), 'I wrote this.')
+    assert.ok(run(h, redo))
+    assert.equal(h.state.doc.toString(), added)
+  })
+
+  test('typing before the accept stays a separate undo step', () => {
+    const h = make('Start')
+    apply(h, { changes: { from: 5, insert: '.' }, annotations: Transaction.userEvent.of('input.type') })
+    const spec = scaffoldSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    run(h, undo)
+    assert.equal(h.state.doc.toString(), 'Start.')
+  })
+
+  test('the offer shrinks to the missing part', () => {
+    const h = make('## Install\n\nI wrote this.')
+    const ghost = ghostOf(h.state)
+    assert.ok(ghost)
+    assert.ok(!ghost.text.includes('## Install'))
+    assert.ok(ghost.text.includes('npm ci'))
+  })
+})
+
+describe('link', () => {
+  test('turns the person words into a link and one undo removes it', () => {
+    const doc = 'Read the install guide before you start.'
+    const h = make(doc)
+    const from = doc.indexOf('install guide')
+    apply(h, linkSpec(from, from + 'install guide'.length, 'https://example.com/guide'))
+    assert.equal(h.state.doc.toString(), 'Read the [install guide](https://example.com/guide) before you start.')
+    assert.equal(h.refused.length, 0)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('a link mark that adds other text is refused', () => {
+    const h = make('Read the guide.')
+    apply(h, { changes: { from: 0, insert: 'Evil text ' }, annotations: [markOf.of('link'), isolateHistory.of('full')] })
+    assert.equal(h.state.doc.toString(), 'Read the guide.')
+  })
+})
+
+describe('notes', () => {
+  const doc = 'First sentence is here. The server stores drafts in memory only. Last line.'
+  const note = () => {
+    const made = makeNote('n1', { text: 'Drafts are on disk.', quote: 'stores drafts in memory' }, doc, 0)
+    assert.equal(typeof made, 'object')
+    return made as Exclude<typeof made, string>
+  }
+
+  test('a note stays when an edit is outside its sentence and moves with the text', () => {
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note()) })
+    apply(h, { changes: { from: 0, insert: 'Hi. ' }, annotations: Transaction.userEvent.of('input.type') })
+    const [kept] = h.state.field(notesField)
+    assert.ok(kept)
+    assert.equal(h.state.doc.sliceString(kept.qFrom, kept.qTo), 'stores drafts in memory')
+  })
+
+  test('a note drops when its sentence is edited', () => {
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note()) })
+    const at = h.state.doc.toString().indexOf('memory')
+    apply(h, { changes: { from: at, to: at + 6, insert: 'disk' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.equal(h.state.field(notesField).length, 0)
+  })
+
+  test('at most two notes show, and dismiss removes one', () => {
+    const h = make(doc)
+    for (const [i, text] of ['one', 'two', 'three'].entries()) {
+      apply(h, { effects: addNoteEffect.of({ ...note(), id: `n${i}`, text }) })
+    }
+    assert.deepEqual(h.state.field(notesField).map(n => n.text), ['two', 'three'])
+    apply(h, { effects: dismissNoteEffect.of('n1') })
+    assert.deepEqual(h.state.field(notesField).map(n => n.text), ['three'])
+  })
+})

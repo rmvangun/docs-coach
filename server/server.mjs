@@ -1,0 +1,547 @@
+// Built from src/server by build.mjs. Do not edit.
+
+// src/server/server.ts
+import crypto from "node:crypto";
+import fs2 from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path2 from "node:path";
+import { fileURLToPath } from "node:url";
+
+// lib/brief.ts
+var MAX_TOPICS = 12;
+var MAX_FACTS = 6;
+var MAX_CODE_LINES = 40;
+var MAX_CODE_CHARS = 2e3;
+var HEADING = /^#{1,4} \S.{0,78}$/;
+var LANG = /^[a-z0-9+#-]{0,20}$/i;
+var ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var bad = (reason) => ({ isValid: false, reason });
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+var parseBrief = (input) => {
+  if (!isRecord(input) || !Array.isArray(input.topics)) return bad("`brief.topics` must be a list.");
+  if (input.topics.length === 0) return bad("`brief.topics` is empty.");
+  if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`);
+  const topics = [];
+  for (const [index, raw] of input.topics.entries()) {
+    const at = `topic ${index + 1}`;
+    if (!isRecord(raw)) return bad(`${at} is not an object.`);
+    const { title, source, level, facts, heading, code, ask: ask2 } = raw;
+    if (typeof title !== "string" || title.trim() === "" || title.length > 80) {
+      return bad(`${at}: \`title\` must be 1 to 80 characters.`);
+    }
+    if (typeof source !== "string" || source.trim() === "" || source.length > 300) {
+      return bad(`${at}: \`source\` must be a file path.`);
+    }
+    if (level !== "required" && level !== "suggested") {
+      return bad(`${at}: \`level\` must be "required" or "suggested".`);
+    }
+    const id = typeof raw.id === "string" ? raw.id : slug(title);
+    if (!ID.test(id)) return bad(`${at}: \`id\` must be lower case letters, digits, and "-".`);
+    if (topics.some((one) => one.id === id)) return bad(`${at}: the id "${id}" is not unique.`);
+    const found = { id, title: title.trim(), source: source.trim(), level, facts: [] };
+    if (facts !== void 0) {
+      if (!Array.isArray(facts) || facts.length > MAX_FACTS || !facts.every((f) => typeof f === "string" && f.length <= 200)) {
+        return bad(`${at}: \`facts\` must be at most ${MAX_FACTS} strings of 200 characters.`);
+      }
+      found.facts = facts;
+    }
+    if (heading !== void 0) {
+      if (typeof heading !== "string" || !HEADING.test(heading)) {
+        return bad(`${at}: \`heading\` must be one line such as "## Install" (levels 1 to 4).`);
+      }
+      found.heading = heading;
+    }
+    if (code !== void 0) {
+      const checked = parseCode(code);
+      if (typeof checked === "string") return bad(`${at}: ${checked}`);
+      found.code = checked;
+    }
+    if (ask2 !== void 0) {
+      if (typeof ask2 !== "string" || ask2.length === 0 || ask2.length > 200) {
+        return bad(`${at}: \`ask\` must be 1 to 200 characters.`);
+      }
+      found.ask = ask2;
+    }
+    topics.push(found);
+  }
+  return { isValid: true, brief: { topics } };
+};
+var parseCode = (value) => {
+  if (!isRecord(value) || typeof value.text !== "string") return "`code` must have a `text` string.";
+  const lang = value.lang === void 0 ? "" : value.lang;
+  if (typeof lang !== "string" || !LANG.test(lang)) return "`code.lang` is not a language name.";
+  const text = value.text.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  if (text === "") return "`code.text` is empty.";
+  if (text.length > MAX_CODE_CHARS || text.split("\n").length > MAX_CODE_LINES) {
+    return `\`code.text\` is longer than ${MAX_CODE_LINES} lines or ${MAX_CODE_CHARS} characters.`;
+  }
+  if (text.includes("```") || text.includes("~~~")) return "`code.text` has a code fence.";
+  return { lang, text };
+};
+var hasHeading = (doc, heading) => doc.split("\n").some((line) => line.trim() === heading.trim());
+
+// lib/text.ts
+var proseOf = (text) => {
+  let fence;
+  return text.split("\n").map((line) => {
+    const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1];
+    if (fence !== void 0) {
+      if (mark !== void 0 && mark[0] === fence[0] && mark.length >= fence.length) fence = void 0;
+      return "";
+    }
+    if (mark !== void 0) {
+      fence = mark;
+      return "";
+    }
+    return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? "" : line;
+  }).join("\n");
+};
+
+// lib/coverage.ts
+var initStatuses = (brief, old = []) => brief.topics.map((topic) => {
+  const before = old.find((one) => one.id === topic.id);
+  return {
+    id: topic.id,
+    state: before?.state ?? "open",
+    skipped: before?.skipped ?? false,
+    headingAdded: false,
+    detail: before?.detail ?? ""
+  };
+});
+var squash = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
+var hasEvidence = (evidence, doc) => {
+  const quote = squash(evidence);
+  return quote.length >= 8 && squash(proseOf(doc)).includes(quote);
+};
+var applyCoverage = (statuses, replies, doc) => statuses.map((status) => {
+  const reply2 = replies.find((one) => one.id === status.id);
+  if (reply2 === void 0) return status;
+  let state = reply2.state;
+  const isProven = hasEvidence(reply2.evidence, doc);
+  if ((state === "covered" || state === "partly") && !isProven) state = "open";
+  if (state === "check" && !isProven) state = "partly";
+  if (state === "check" && reply2.detail === "") state = "partly";
+  return { ...status, state, detail: state === "check" ? reply2.detail : "" };
+});
+var markHeadings = (statuses, brief, doc) => statuses.map((status) => {
+  const topic = brief.topics.find((one) => one.id === status.id);
+  const has = topic?.heading !== void 0 && hasHeading(doc, topic.heading);
+  return { ...status, headingAdded: has && status.state === "open" };
+});
+var setSkipped = (statuses, id, skipped) => statuses.map((status) => status.id === id ? { ...status, skipped } : status);
+
+// lib/notes.ts
+var MAX_VISIBLE = 2;
+var GATE = { minGapMs: 2e4, windowMs: 10 * 6e4, maxPerWindow: 6 };
+var NoteGate = class {
+  constructor(options = GATE) {
+    this.options = options;
+  }
+  options;
+  times = [];
+  busy = false;
+  canAsk(now, visible) {
+    this.times = this.times.filter((t) => now - t < this.options.windowMs);
+    if (this.busy || visible >= MAX_VISIBLE) return false;
+    const last = this.times[this.times.length - 1];
+    if (last !== void 0 && now - last < this.options.minGapMs) return false;
+    return this.times.length < this.options.maxPerWindow;
+  }
+  start(now) {
+    this.times.push(now);
+    this.busy = true;
+  }
+  finish() {
+    this.busy = false;
+  }
+};
+
+// lib/paths.ts
+var draftName = (path3) => {
+  const readable = path3.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-120);
+  return `${readable || "draft"}-${hashText(path3)}`;
+};
+var hashText = (text) => {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+};
+
+// src/server/store.ts
+import fs from "node:fs";
+import path from "node:path";
+var draftFile = (dir, abs) => path.join(dir, "docs", `${draftName(abs)}.json`);
+var isDraft = (value) => {
+  if (typeof value !== "object" || value === null) return false;
+  const draft = value;
+  return typeof draft.abs === "string" && typeof draft.baseHash === "string" && typeof draft.text === "string" && Array.isArray(draft.statuses) && Array.isArray(draft.skippedQuestions) && Array.isArray(draft.tried);
+};
+var readDraft = (dir, abs, fileText) => {
+  try {
+    const value = JSON.parse(fs.readFileSync(draftFile(dir, abs), "utf8"));
+    if (!isDraft(value) || value.abs !== abs) return void 0;
+    if (value.baseHash !== hashText(fileText ?? "")) return void 0;
+    return value;
+  } catch {
+    return void 0;
+  }
+};
+var writeDraft = (dir, draft) => {
+  const file = draftFile(dir, draft.abs);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(draft));
+  fs.renameSync(temp, file);
+};
+
+// src/server/server.ts
+var HERE = path2.dirname(fileURLToPath(import.meta.url));
+var ROOT = process.env.CLAUDE_PLUGIN_ROOT ?? path2.resolve(HERE, "..");
+var SESSION = (process.env.CLAUDE_CODE_SESSION_ID ?? "nosession").replace(/[^\w-]/g, "");
+var DATA = process.env.CLAUDE_PLUGIN_DATA ?? path2.join(os.homedir(), ".claude", "plugins", "data", "writing-coach");
+var SPOOL = path2.join(ROOT, "spool", SESSION);
+var BODY_MAX = 3e6;
+var COVER_PAUSE_MS = 3e3;
+var COVER_GAP_MS = 8e3;
+var COVER_MIN_CHARS = 20;
+var WAIT_MODEL_MS = 7e4;
+var WAIT_SAVE_MS = 15e3;
+fs2.mkdirSync(SPOOL, { recursive: true });
+var token = crypto.randomBytes(16).toString("hex");
+var port = 0;
+var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+var isSame = (a, b) => {
+  const left = Buffer.from(a ?? "");
+  const right = Buffer.from(b);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
+var writeAtomic = (file, value) => {
+  fs2.writeFileSync(`${file}.tmp`, JSON.stringify(value));
+  fs2.renameSync(`${file}.tmp`, file);
+};
+var ask = async (request, timeoutMs) => {
+  const reply2 = path2.join(SPOOL, `rep-${request.id}.json`);
+  writeAtomic(path2.join(SPOOL, `req-${request.id}.json`), request);
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (fs2.existsSync(reply2)) {
+      try {
+        const answer = JSON.parse(fs2.readFileSync(reply2, "utf8"));
+        fs2.rmSync(reply2, { force: true });
+        return answer;
+      } catch {
+      }
+    }
+    await sleep(100);
+  }
+  fs2.rmSync(path2.join(SPOOL, `req-${request.id}.json`), { force: true });
+  return { id: request.id, ok: false, error: "The plugin did not answer. Check that the session still runs." };
+};
+var newId = (kind) => `${kind}-${crypto.randomBytes(5).toString("hex")}`;
+var docs = /* @__PURE__ */ new Map();
+var send = (doc, event, data) => {
+  const message = `event: ${event}
+data: ${JSON.stringify(data)}
+
+`;
+  for (const client of doc.clients) client.write(message);
+};
+var persist = (doc) => {
+  try {
+    writeDraft(DATA, doc.draft);
+  } catch {
+  }
+};
+var openDoc = (request) => {
+  const parsed = parseBrief(request.brief);
+  if (!parsed.isValid) return { error: parsed.reason };
+  const key = draftName(request.abs);
+  const old = docs.get(key);
+  const fileText = request.text;
+  const kept = old?.draft ?? readDraft(DATA, request.abs, fileText);
+  const draft = {
+    abs: request.abs,
+    baseHash: hashText(fileText ?? ""),
+    text: kept?.text ?? fileText ?? "",
+    brief: parsed.brief,
+    statuses: initStatuses(parsed.brief, kept?.statuses ?? []),
+    skippedQuestions: kept?.skippedQuestions ?? [],
+    tried: kept?.tried ?? []
+  };
+  if (old !== void 0 && old.draft.baseHash !== draft.baseHash) draft.text = fileText ?? "";
+  draft.statuses = markHeadings(draft.statuses, parsed.brief, draft.text);
+  const doc = old ?? {
+    key,
+    path: request.path,
+    abs: request.abs,
+    brief: parsed.brief,
+    draft,
+    gate: new NoteGate(GATE),
+    clients: /* @__PURE__ */ new Set(),
+    lastChecked: "",
+    lastCheckAt: 0,
+    isChecking: false,
+    coverTimer: void 0,
+    isSaving: false
+  };
+  doc.path = request.path;
+  doc.brief = parsed.brief;
+  doc.draft = draft;
+  docs.set(key, doc);
+  persist(doc);
+  scheduleCoverage(doc);
+  send(doc, "state", stateOf(doc));
+  return { url: `http://127.0.0.1:${port}/?t=${token}&d=${key}` };
+};
+var stateOf = (doc) => ({
+  path: doc.path,
+  text: doc.draft.text,
+  brief: doc.brief,
+  statuses: doc.draft.statuses,
+  skippedQuestions: doc.draft.skippedQuestions,
+  isSaved: hashText(doc.draft.text) === doc.draft.baseHash
+});
+var scheduleCoverage = (doc) => {
+  if (doc.coverTimer !== void 0) clearTimeout(doc.coverTimer);
+  const wait = Math.max(COVER_PAUSE_MS, doc.lastCheckAt + COVER_GAP_MS - Date.now());
+  doc.coverTimer = setTimeout(() => void checkCoverage(doc), wait);
+};
+var checkCoverage = async (doc) => {
+  doc.coverTimer = void 0;
+  const text = doc.draft.text;
+  if (doc.isChecking) return scheduleCoverage(doc);
+  if (text === doc.lastChecked || proseOf(text).trim().length < COVER_MIN_CHARS) return;
+  doc.isChecking = true;
+  doc.lastCheckAt = Date.now();
+  send(doc, "busy", { what: "coverage" });
+  try {
+    const answer = await ask({ id: newId("cov"), kind: "coverage", brief: doc.brief, text }, WAIT_MODEL_MS);
+    if (answer.ok && answer.kind === "coverage") {
+      doc.lastChecked = text;
+      const replies = answer.topics;
+      const next = applyCoverage(doc.draft.statuses, replies, doc.draft.text);
+      doc.draft.statuses = markHeadings(next, doc.brief, doc.draft.text);
+      persist(doc);
+      send(doc, "statuses", { statuses: doc.draft.statuses });
+    } else {
+      send(doc, "problem", { what: "coverage", error: answer.ok ? "The answer is not valid." : answer.error });
+    }
+  } finally {
+    doc.isChecking = false;
+    send(doc, "idle", { what: "coverage" });
+    if (doc.draft.text !== doc.lastChecked) scheduleCoverage(doc);
+  }
+};
+var linkedNames = (doc) => {
+  const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map((one) => one[1] ?? "");
+  return [.../* @__PURE__ */ new Set([...names, ...doc.draft.tried])].slice(-60);
+};
+var review = async (doc, body) => {
+  const now = Date.now();
+  if (!doc.gate.canAsk(now, body.visible)) return false;
+  doc.gate.start(now);
+  void (async () => {
+    try {
+      const answer = await ask(
+        {
+          id: newId("rev"),
+          kind: "review",
+          abs: doc.abs,
+          brief: doc.brief,
+          paragraph: body.paragraph,
+          before: body.before,
+          linked: linkedNames(doc)
+        },
+        WAIT_MODEL_MS
+      );
+      if (answer.ok && answer.kind === "review") {
+        doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-60);
+        persist(doc);
+        send(doc, "review", { paragraph: body.paragraph, note: answer.note, links: answer.links });
+      } else {
+        send(doc, "problem", { what: "review", error: answer.ok ? "The answer is not valid." : answer.error });
+      }
+    } finally {
+      doc.gate.finish();
+    }
+  })();
+  return true;
+};
+var save = async (doc, text) => {
+  if (doc.isSaving) return { ok: false, error: "A save is running." };
+  doc.isSaving = true;
+  try {
+    const answer = await ask({ id: newId("save"), kind: "save", abs: doc.abs, text }, WAIT_SAVE_MS);
+    if (!answer.ok) return { ok: false, error: answer.error };
+    doc.draft.text = text;
+    doc.draft.baseHash = hashText(text);
+    persist(doc);
+    return { ok: true };
+  } finally {
+    doc.isSaving = false;
+  }
+};
+var readBody = (req) => new Promise((resolve, reject) => {
+  let body = "";
+  req.on("data", (chunk) => {
+    body += chunk.toString("utf8");
+    if (body.length > BODY_MAX) reject(new Error("The body is too big."));
+  });
+  req.on("end", () => resolve(body));
+  req.on("error", reject);
+});
+var json = (res, status, value) => {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  res.end(JSON.stringify(value));
+};
+var isString = (value) => typeof value === "string";
+var handle = async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://x");
+  const deny = (status, message) => {
+    res.writeHead(status, { "content-type": "text/plain" });
+    res.end(message);
+  };
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (!hosts.includes(req.headers.host ?? "")) return deny(403, "The host is not allowed.");
+  const origin = req.headers.origin;
+  if (origin !== void 0 && !hosts.some((host) => origin === `http://${host}`)) return deny(403, "The origin is not allowed.");
+  if (!isSame(url.searchParams.get("t"), token)) return deny(401, "A token is required.");
+  const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+  if (url.pathname === "/" && req.method === "GET") {
+    res.writeHead(200, {
+      ...headers,
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"
+    });
+    return void res.end(fs2.readFileSync(path2.join(HERE, "editor.html")));
+  }
+  const doc = docs.get(url.searchParams.get("d") ?? "");
+  if (doc === void 0) return deny(404, "This document is not open.");
+  if (url.pathname === "/api/doc" && req.method === "GET") return json(res, 200, stateOf(doc));
+  if (url.pathname === "/api/events" && req.method === "GET") {
+    res.writeHead(200, { ...headers, "content-type": "text/event-stream", connection: "keep-alive" });
+    res.write("retry: 2000\n\n");
+    doc.clients.add(res);
+    const beat = setInterval(() => res.write(": beat\n\n"), 15e3);
+    req.on("close", () => {
+      clearInterval(beat);
+      doc.clients.delete(res);
+    });
+    return;
+  }
+  if (req.method !== "POST") return deny(404, "Not found.");
+  let body;
+  try {
+    body = JSON.parse(await readBody(req));
+  } catch {
+    return deny(400, "The body is not valid JSON.");
+  }
+  if (url.pathname === "/api/text") {
+    if (!isString(body.text)) return deny(400, "text is required.");
+    doc.draft.text = body.text;
+    doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text);
+    persist(doc);
+    scheduleCoverage(doc);
+    return json(res, 200, { ok: true, statuses: doc.draft.statuses });
+  }
+  if (url.pathname === "/api/topic") {
+    if (!isString(body.id) || typeof body.skipped !== "boolean") return deny(400, "id and skipped are required.");
+    doc.draft.statuses = setSkipped(doc.draft.statuses, body.id, body.skipped);
+    persist(doc);
+    return json(res, 200, { ok: true, statuses: doc.draft.statuses });
+  }
+  if (url.pathname === "/api/question") {
+    if (!isString(body.id) || typeof body.skipped !== "boolean") return deny(400, "id and skipped are required.");
+    const rest = doc.draft.skippedQuestions.filter((one) => one !== body.id);
+    doc.draft.skippedQuestions = body.skipped ? [...rest, body.id] : rest;
+    persist(doc);
+    return json(res, 200, { ok: true, skippedQuestions: doc.draft.skippedQuestions });
+  }
+  if (url.pathname === "/api/review") {
+    if (!isString(body.paragraph) || !isString(body.before) || typeof body.visible !== "number") {
+      return deny(400, "paragraph, before, and visible are required.");
+    }
+    const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible });
+    return json(res, 200, { ok: true, isAccepted });
+  }
+  if (url.pathname === "/api/save") {
+    if (!isString(body.text)) return deny(400, "text is required.");
+    return json(res, 200, await save(doc, body.text));
+  }
+  deny(404, "Not found.");
+};
+var server = http.createServer((req, res) => {
+  handle(req, res).catch(() => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+port = server.address().port;
+setInterval(() => {
+  let names = [];
+  try {
+    names = fs2.readdirSync(SPOOL);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const match = /^open-([\w-]+)\.json$/.exec(name);
+    if (match === null) continue;
+    const file = path2.join(SPOOL, name);
+    let answer;
+    try {
+      answer = openDoc(JSON.parse(fs2.readFileSync(file, "utf8")));
+      fs2.rmSync(file, { force: true });
+    } catch (error) {
+      fs2.rmSync(file, { force: true });
+      answer = { error: error instanceof Error ? error.message : "The request failed." };
+    }
+    writeAtomic(path2.join(SPOOL, `url-${match[1]}.json`), answer);
+  }
+}, 50);
+var reply = (message) => void process.stdout.write(`${JSON.stringify(message)}
+`);
+var buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk.toString("utf8");
+  for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+    const line = buffer.slice(0, end);
+    buffer = buffer.slice(end + 1);
+    if (line.trim() === "") continue;
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (message.id === void 0) continue;
+    if (message.method === "initialize") {
+      reply({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: {
+          protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "editor", version: "0.1.0" }
+        }
+      });
+    } else if (message.method === "tools/list") {
+      reply({ jsonrpc: "2.0", id: message.id, result: { tools: [] } });
+    } else {
+      reply({ jsonrpc: "2.0", id: message.id, result: {} });
+    }
+  }
+});
+var quit = () => {
+  fs2.rmSync(SPOOL, { recursive: true, force: true });
+  process.exit(0);
+};
+process.stdin.on("end", quit);
+process.on("SIGTERM", quit);
+process.on("SIGINT", quit);

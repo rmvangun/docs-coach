@@ -1,0 +1,11 @@
+{
+  "name": "writing-coach",
+  "owner": { "name": "rmvangun" },
+  "plugins": [
+    {
+      "name": "writing-coach",
+      "source": "./",
+      "description": "Write a section yourself in a live editor. A coach asks questions, tracks coverage, and leaves short notes."
+    }
+  ]
+}

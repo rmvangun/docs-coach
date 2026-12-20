@@ -59,7 +59,11 @@ const shown = (tree: unknown): string => {
   let text = ''
   const walk = (node: unknown) => {
     if (typeof node === 'string' || typeof node === 'number') text += String(node)
-    else if (typeof node === 'object' && node !== null) childrenOf(node as Tree).forEach(walk)
+    else if (typeof node === 'object' && node !== null) {
+      const label = (node as Tree).props?.label
+      if (typeof label === 'string') text += label
+      childrenOf(node as Tree).forEach(walk)
+    }
   }
   walk(tree)
   return text
@@ -289,6 +293,59 @@ describe('the return key', () => {
   }
 })
 
+describe('the cmd keys', () => {
+  const rowsOf = (tree: unknown): string[] => childrenOf(tree as Tree).map(row => shown(row))
+
+  // Types `text` at the caret, slow enough for the edit gate.
+  const typeSlow = async (ui: { key: (e: { key: string }) => Promise<unknown>; advance: (ms: number) => Promise<unknown> }, text: string) => {
+    for (const key of text) {
+      await ui.key({ key })
+      await ui.advance(150)
+    }
+  }
+
+  test('on the desktop, cmd+left and cmd+up go to the start of the row and of the text', async ($, on) => {
+    engine(on, draftOf('One two.\nThree four.'))
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+    await ui.advance(20)
+    await ui.key({ key: 'left', meta: true })
+    await ui.advance(150)
+    await typeSlow(ui, 'X')
+    expect(rowsOf(await ui.drawn({ in: 'editor' }))[1]).toStartWith('XThree four.')
+    await ui.key({ key: 'up', meta: true })
+    await ui.advance(150)
+    await typeSlow(ui, 'Y')
+    expect(rowsOf(await ui.drawn({ in: 'editor' }))[0]).toStartWith('YOne two.')
+    await ui.unmount()
+  })
+
+  test('on the desktop, cmd+backspace removes to the start of the row', async ($, on) => {
+    engine(on, draftOf('One two.\nThree four.'))
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+    await ui.advance(20)
+    await ui.key({ key: 'backspace', meta: true })
+    await ui.advance(150)
+    const rows = rowsOf(await ui.drawn({ in: 'editor' }))
+    expect(rows[0]).toStartWith('One two.')
+    expect(rows[1]?.trim() ?? '').toBe('')
+    await ui.unmount()
+  })
+
+  test('on the terminal, meta+left goes back one word', async ($, on) => {
+    engine(on, draftOf('One two.'))
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+    await ui.advance(20)
+    await ui.key({ key: 'left', meta: true })
+    await ui.advance(150)
+    await typeSlow(ui, 'X')
+    expect(rowsOf(await ui.drawn({ in: 'editor' }))[0]).toStartWith('One Xtwo.')
+    await ui.unmount()
+  })
+})
+
 describe('the pointer under the note area', () => {
   for (const surface of SURFACES) {
     test(`a click lands on the text below the note area (${surface})`, async ($, on) => {
@@ -362,6 +419,22 @@ describe('the editor keys', () => {
       await ui.unmount()
     })
 
+    test(`tab applies a fix, and cmd+. dismisses a note (${surface})`, async ($, on) => {
+      const body = 'The tool is very really fast. '
+      const from = body.indexOf('very')
+      const note: Note = { id: 'n1', from, to: from + 'very really fast'.length, text: 'Cut a word.', fix: 'fast' }
+      engine(on, draftOf(body, note))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.setMotionReduced(true)
+      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain(surface === 'terminal' ? 'ctrl+n dismiss' : 'cmd+. dismiss')
+      await ui.key({ key: 'tab' })
+      await ui.advance(120)
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('The tool is fast.')
+      await ui.unmount()
+    })
+
     test(`ctrl+a opens a line for the answer to the question of a note (${surface})`, async ($, on) => {
       const body = 'It uses Docker, Terraform, and Windsor. Then it runs. '
       const quote = 'Terraform, and Windsor'
@@ -379,7 +452,7 @@ describe('the editor keys', () => {
       await ui.setMotionReduced(true)
       await ui.resize({ columns: 70, rows: 12, in: 'editor' })
       await ui.advance(20)
-      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('ctrl+a answer')
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain(surface === 'terminal' ? 'ctrl+a answer' : 'tab answer')
       await ui.key({ key: 'a', ctrl: true })
       await ui.advance(120)
       for (const key of 'Get') {
@@ -679,6 +752,47 @@ describe('write_open', () => {
     expect(asked[3]?.isAsk).toBe(false)
     expect(shown(await ui.drawn())).not.toContain('What does the reader do first?')
     expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Say what the file is for.')
+    await ui.unmount()
+  })
+
+  test('on the desktop, the Skip, Notes and section buttons change the coach', async ($, on) => {
+    files(on)
+    on('store.set', () => ({ value: undefined }))
+    on('fs.write', () => ({ value: undefined }))
+    const clock = mock.clock(on)
+    const asked: { prompt: string; isAsk: boolean }[] = []
+    on('session.model', () => ({ value: 'the-session-model' }))
+    on('model.complete', (_, e) => {
+      const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+      if (e.system?.includes('You add links') === true) {
+        return { value: { isAnswered: true as const, text: '{"links": []}', usage } }
+      }
+      const isAsk = e.system?.includes('You interview them') ?? false
+      asked.push({ prompt: e.prompt, isAsk })
+      const answer = isAsk ? { answered: true, question: `Question ${asked.length}?` } : { note: null }
+      return { value: { isAnswered: true as const, text: JSON.stringify(answer), usage } }
+    })
+    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+    await $.tool.call({ tool: 'mcp__writing-coach__write_open', path: SAMPLE_PATH })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const settle = async (ms = 1000) => {
+      for (let i = 0; i < ms / 100; i++) {
+        await ui.advance(100)
+        await clock.advance(100)
+      }
+    }
+    await settle()
+    expect(shown(await ui.drawn())).toContain('Question 1?')
+
+    await ui.press({ key: 'skip' })
+    await settle()
+    expect(asked.at(-1)?.prompt).toContain('Current question: (none)')
+    expect(shown(await ui.drawn())).toContain('Question 2?')
+
+    await ui.press({ key: 'notes' })
+    await settle()
+    expect(asked.at(-1)?.isAsk).toBe(false)
+    expect(shown(await ui.drawn())).not.toContain('Question 2?')
     await ui.unmount()
   })
 

@@ -20,14 +20,26 @@ export type KeyMap = {
 // Escape, ctrl+c, ctrl+d, ctrl+o, ctrl+t and ctrl+x never reach the
 // editor, and Tab does not reach it in a full pane. On the terminal,
 // ctrl+z stops Claude Code, so undo is ctrl+u. The desktop app sends
-// cmd+z as meta+z.
+// cmd as meta. Each map has the keys of the other, so that a key that
+// one surface keeps has a second key.
 export const KEYS: KeyMap = {
-  accept: 'ctrl+a',
-  dismiss: 'ctrl+n',
+  accept: 'ctrl+a tab',
+  dismiss: 'ctrl+n meta+.',
   undo: 'ctrl+u meta+z',
   redo: 'ctrl+y meta+shift+z',
-  next: 'pagedown',
-  previous: 'pageup',
+  next: 'pagedown meta+]',
+  previous: 'pageup meta+[',
+  mode: 'ctrl+r',
+}
+
+// The keys on the desktop app: the Mac keys first.
+export const DESKTOP_KEYS: KeyMap = {
+  accept: 'tab ctrl+a',
+  dismiss: 'meta+. ctrl+n',
+  undo: 'meta+z ctrl+u',
+  redo: 'meta+shift+z ctrl+y',
+  next: 'meta+] pagedown',
+  previous: 'meta+[ pageup',
   mode: 'ctrl+r',
 }
 
@@ -115,7 +127,8 @@ export const isSyncMessage = (data: unknown): data is SyncMessage => {
 }
 
 // Gives the first key name of a KeyMap value, for a help line.
-export const keyLabel = (names: string): string => names.trim().split(/\s+/)[0] ?? ''
+// The desktop app sends cmd as meta, so the label says cmd.
+export const keyLabel = (names: string): string => (names.trim().split(/\s+/)[0] ?? '').replace(/^meta\+/, 'cmd+')
 
 // True when the key event matches one of the key names in `names`, such
 // as `ctrl+u meta+z`.

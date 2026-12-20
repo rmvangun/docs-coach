@@ -9,8 +9,8 @@ import type { Draft, DraftSection, Link } from '../types'
 import { ASK_SYSTEM, NOTE_SYSTEM, parseReply, prompt } from './lib/check'
 import { LINK_SYSTEM, anchorLink, isUrl, linkId, linkPrompt, parseLinks } from './lib/links'
 import type { LinkCandidate } from './lib/links'
-import { KEYS, isSyncMessage, keyLabel } from './lib/protocol'
-import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
+import { DESKTOP_KEYS, KEYS, isSyncMessage, keyLabel } from './lib/protocol'
+import type { EditorProps, KeyMap, SyncMessage, TraceEntry } from './lib/protocol'
 import { draftName, isUnder, realPathOf, resolvePath } from './lib/paths'
 import type { Look } from './lib/paths'
 import { findQuote, joinSections, splitSections } from './lib/text'
@@ -41,7 +41,7 @@ const LINK_AFTER_EDIT = 2500
 const LINK_FILES = 60
 
 // The line that shows in the ask mode when the model has no question.
-const NO_QUESTION = `The section has what its reader needs. Press ${keyLabel(KEYS.mode)} for notes on the text.`
+const NO_QUESTION = 'The section has what its reader needs. Change to notes for notes on the text.'
 
 // Change the tag when the fields of Draft change: it declines what an
 // earlier version stored, which outlives a reload.
@@ -176,6 +176,18 @@ export const register: Register = on => {
     return {}
   })
 
+  // Writes each press and focus move on the pane to the trace. The desktop
+  // app does not give the return key to the editor, and these show where it goes.
+  on('ui.press', { requestId: PANE }, async ($, e, next) => {
+    await log($, `press: ${e.element} on ${e.surface}`)
+    return next(e)
+  })
+
+  on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    await log($, `focus: ${e.element ?? '(none)'}`)
+    return next(e)
+  })
+
   on('ui.fault', async ($, e, next) => {
     if (e.requestId === PANE) $.ui.log(`writing-coach: the editor failed: ${JSON.stringify(e)}`)
     return next(e)
@@ -183,7 +195,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
-    const { Box, Text } = elements
+    const { Box, Text, Button } = elements
     const open = await read($, draft)
     if (open === null) {
       return (
@@ -200,7 +212,7 @@ export const register: Register = on => {
       kinds: section.kinds,
       coach: { note: open.mode === 'revise' ? open.note : null, isRevise: open.mode === 'revise' },
       links: open.links,
-      keys: KEYS,
+      keys: e.surface === 'terminal' ? KEYS : DESKTOP_KEYS,
       ack: open.ack,
       trace: tracing.isOn,
       isWindowed: e.surface === 'terminal',
@@ -219,16 +231,13 @@ export const register: Register = on => {
             <Text weight="semibold">{name}</Text>
             {section.heading !== '' && <Text dimColor>{`·  ${section.heading}`}</Text>}
             <Box flexGrow={1} />
-            <Text size="caption" dimColor>
-              {open.mode === 'ask' ? 'Questions' : 'Notes'}
-            </Text>
+            <Button key="mode" plain dimColor={open.mode !== 'ask'} label="Questions" onPress={() => press($, d => setMode(d, 'ask'))} />
+            <Button key="notes" plain dimColor={open.mode !== 'revise'} label="Notes" onPress={() => press($, d => setMode(d, 'revise'))} />
           </Box>
           {open.sections.length > 1 && (
             <Box flexDirection="row" flexWrap="wrap" columnGap="md">
               {open.sections.map((one, i) => (
-                <Text size="footnote" weight={i === open.current ? 'semibold' : 'regular'} dimColor={i !== open.current}>
-                  {one.heading || '(top)'}
-                </Text>
+                <Button key={`section-${i}`} plain dimColor={i !== open.current} label={one.heading || '(top)'} onPress={() => press($, d => goSection(d, i))} />
               ))}
             </Box>
           )}
@@ -237,7 +246,12 @@ export const register: Register = on => {
               <Text size="heading" color={ACCENT}>
                 ▎
               </Text>
-              <Text size="heading">{open.question ?? 'The coach reads the section…'}</Text>
+              <Box flexGrow={1}>
+                <Text size="heading">{open.question ?? 'The coach reads the section…'}</Text>
+              </Box>
+              {open.question !== null && open.question !== NO_QUESTION && (
+                <Button key="skip" dimColor label="Skip" onPress={() => press($, skipQuestion)} />
+              )}
             </Box>
           )}
           <Box flexDirection="column" flexGrow={1} paddingX="lg" paddingY="md" borderStyle="round" borderColor="subtle">
@@ -341,13 +355,15 @@ function scheduleLinks($: Dollar, ms: number) {
 // The key help line under the editor. The note line in the editor shows
 // the accept key when the note has a fix.
 const hint = (open: Draft, isTerminal: boolean): string => {
-  const undo = isTerminal ? `${keyLabel(KEYS.undo)} undo  ${keyLabel(KEYS.redo)} redo` : 'cmd+z undo  cmd+shift+z redo'
-  const keys = `${KEYS.previous}/${KEYS.next} section  ${undo}`
-  const mode = keyLabel(KEYS.mode)
-  const dismiss = keyLabel(KEYS.dismiss)
+  const map: KeyMap = isTerminal ? KEYS : DESKTOP_KEYS
+  const undo = `${keyLabel(map.undo)} undo  ${keyLabel(map.redo)} redo`
+  const keys = `${keyLabel(map.previous)}/${keyLabel(map.next)} section  ${undo}`
+  const mode = keyLabel(map.mode)
+  const dismiss = keyLabel(map.dismiss)
+  const line = isTerminal ? '' : 'ctrl+j new line  '
   return open.mode === 'ask'
-    ? `Answer each question in the text, in your own words.  ${dismiss} skip  ${mode} notes  ${keys}`
-    : `The coach gives notes on the text.  ${dismiss} dismiss  ${mode} questions  ${keys}`
+    ? `Answer each question in the text, in your own words.  ${dismiss} skip  ${mode} notes  ${line}${keys}`
+    : `The coach gives notes on the text.  ${dismiss} dismiss  ${mode} questions  ${line}${keys}`
 }
 
 // The trace: with `/write --trace` or WRITING_COACH_TRACE=1, the editor
@@ -703,19 +719,48 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
     out = { ...out, ack: event.id }
     if (message.docId !== docId) continue
     if (event.type === 'section' && (event.way === 1 || event.way === -1)) {
-      const current = Math.max(0, Math.min(out.sections.length - 1, out.current + event.way))
-      if (current !== out.current) {
-        out = { ...out, current, generation: out.generation + 1, note: null, question: null, links: [] }
-      }
+      out = goSection(out, out.current + event.way)
     } else if (event.type === 'note') {
       out = { ...out, note: null }
     } else if (event.type === 'mode') {
-      out = { ...out, mode: out.mode === 'ask' ? 'revise' : 'ask', note: null, question: null }
-    } else if (event.type === 'skip' && out.mode === 'ask') {
-      out = { ...out, question: null }
+      out = setMode(out, out.mode === 'ask' ? 'revise' : 'ask')
+    } else if (event.type === 'skip') {
+      out = skipQuestion(out)
     }
   }
   return out
+}
+
+// Goes to section `index`, kept in range.
+const goSection = (open: Draft, index: number): Draft => {
+  const current = Math.max(0, Math.min(open.sections.length - 1, index))
+  if (current === open.current) return open
+  return { ...open, current, generation: open.generation + 1, note: null, question: null, links: [] }
+}
+
+const setMode = (open: Draft, mode: Draft['mode']): Draft =>
+  mode === open.mode ? open : { ...open, mode, note: null, question: null }
+
+const skipQuestion = (open: Draft): Draft => (open.mode === 'ask' ? { ...open, question: null } : open)
+
+// Changes the draft for a button press, saves it, and starts the checks
+// that the change needs.
+const press = async ($: Dollar, change: (open: Draft) => Draft) => {
+  let before: Draft | null = null
+  let saved: Draft | null = null
+  await update($, draft, open => {
+    if (open === null) return open
+    before = open
+    saved = change(open)
+    return saved
+  })
+  if (before === null || saved === null || saved === before) return
+  await log($, `press: mode ${(saved as Draft).mode}, section ${(saved as Draft).current}`)
+  await saveDraft($, saved)
+  const wait = checkDelay(before, saved)
+  if (wait !== undefined) schedule($, wait)
+  const linkWait = linkDelay(before, saved)
+  if (linkWait !== undefined) scheduleLinks($, linkWait)
 }
 
 // Moves the note to its quote in the new text, or gives null when the

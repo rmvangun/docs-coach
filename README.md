@@ -46,25 +46,33 @@ Write your answer in the text, then stop and wait for the next
 question. When the section has what its reader needs, the coach tells
 you so.
 
-Press `ctrl+r` to go to the revise mode. Each time you stop typing, the
-model gives one note on the text. The note shows in an area above the
-text when you stop typing, and stays while you type. In the desktop
-app an accent bar marks the note area. The words of the
-note are underlined in the accent color. A note can offer a fix. Then
-the words that the fix replaces have a line through them, and the area
-shows the fix. Only `ctrl+a` applies the fix, and only while the note
-shows it. A note can also ask a question. Then `ctrl+a` opens a line
-for your answer after the sentence. Press `ctrl+r` again to go back to
-questions.
+Press `ctrl+r`, or click Notes in the desktop app, to go to the revise
+mode. Each time you stop typing, the model gives one note on the text.
+The note shows in an area above the text when you stop typing, and
+stays while you type. In the desktop app an accent bar marks the note
+area. The words of the note are underlined in the accent color. A note
+can offer a fix. Then the words that the fix replaces have a line
+through them, and the area shows the fix. Only the accept key applies
+the fix, and only while the note shows it. A note can also ask a
+question. Then the accept key opens a line for your answer after the
+sentence. Press `ctrl+r`, or click Questions, to go back to questions.
 
-| Key | Action |
-| --- | --- |
-| `ctrl+r` | Change between questions and notes |
-| `ctrl+n` | Skip the question, or dismiss the note |
-| `ctrl+a` | Accept the fix that the note gives. When the note asks a question, open a line for your answer. |
-| `ctrl+u`, `ctrl+y` | Undo, redo. On the desktop, `cmd+z` and `cmd+shift+z` also work. |
-| `pageup`, `pagedown` | Go to the previous or next section |
-| `return`, `ctrl+j` | Start a new line. Use `ctrl+j` where the app keeps `return`. |
+The desktop app uses Mac keys. The terminal keys also work there.
+
+| Desktop | Terminal | Action |
+| --- | --- | --- |
+| `tab` | `ctrl+a` | Accept the fix that the note gives. When the note asks a question, open a line for your answer. |
+| `cmd+.` | `ctrl+n` | Skip the question, or dismiss the note |
+| `cmd+z`, `cmd+shift+z` | `ctrl+u`, `ctrl+y` | Undo, redo |
+| `cmd+[`, `cmd+]` | `pageup`, `pagedown` | Go to the previous or next section |
+| `ctrl+r` | `ctrl+r` | Change between questions and notes |
+| `return`, `ctrl+j` | `return`, `ctrl+j` | Start a new line. Use `ctrl+j` where the app keeps `return`. |
+| `cmd+left`, `cmd+right` | `home`, `end` | Go to the start or end of the row |
+| `cmd+up`, `cmd+down` | | Go to the start or end of the text |
+| `cmd+backspace` | | Remove the text from the row's start to the caret |
+
+In the desktop app you can also click a section name to go to it, and
+click Skip to skip a question.
 
 In both modes the coach looks for names that a reader can follow, such
 as a tool, a project, or a file next to the doc. It checks each link

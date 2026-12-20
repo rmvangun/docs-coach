@@ -410,6 +410,8 @@ const queue = (m: Model, event: Unsent) => {
 const moveOf = (m: Model, e: ClientKeyEvent): Buffer | undefined => {
   const b = m.buf
   const isExtend = e.shift === true
+  const mac = m.props.isRich && e.meta === true ? macMoveOf(m, e) : undefined
+  if (mac !== undefined) return mac
   const isWord = e.meta === true || e.ctrl === true
   switch (e.key) {
     case 'left':
@@ -438,6 +440,32 @@ const moveOf = (m: Model, e: ClientKeyEvent): Buffer | undefined => {
         : B.remove(b, 'back')
     case 'delete':
       return B.remove(b, 'forward')
+    default:
+      return undefined
+  }
+}
+
+// Gives the move of a cmd key on the desktop, as in a Mac app: cmd+left
+// and cmd+right go to the row's start and end, cmd+up and cmd+down to the
+// start and end of the text, and cmd+backspace removes to the row's start.
+const macMoveOf = (m: Model, e: ClientKeyEvent): Buffer | undefined => {
+  const b = m.buf
+  const isExtend = e.shift === true
+  const row = m.rows[caretRow(m.rows, b.caret)]
+  switch (e.key) {
+    case 'left':
+      return B.moveTo(b, row?.start ?? 0, isExtend)
+    case 'right':
+      return B.moveTo(b, row?.end ?? b.text.length, isExtend)
+    case 'up':
+      return B.moveTo(b, 0, isExtend)
+    case 'down':
+      return B.moveTo(b, b.text.length, isExtend)
+    case 'backspace': {
+      const start = row?.start ?? 0
+      if (b.anchor !== b.caret || b.caret === start) return B.remove(b, 'back')
+      return B.remove(B.moveTo(b, start, true), 'back')
+    }
     default:
       return undefined
   }

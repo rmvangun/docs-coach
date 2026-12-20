@@ -17,11 +17,24 @@ export type Note = {
   ask?: string
 }
 
+// A link that the hooks module checked. The editor puts `quote` in a
+// Markdown link to `url` when the caret is not on it.
+export type Link = {
+  id: string
+  from: number
+  to: number
+  quote: string
+  // An http or https URL that answered, or a path from the doc's folder
+  // to a file that exists.
+  url: string
+}
+
 export type DraftSection = {
   heading: string
   body: string
   // One provenance letter for each character of `body`: `t` typed, `d`
-  // dictated, `c` corrected, `-` text that the file held before.
+  // dictated, `c` corrected, `l` link markup that the coach added, `-` text
+  // that the file held before.
   kinds: string
 }
 
@@ -47,6 +60,8 @@ export type Draft = {
   // The note that the editor shows, in the revise mode. Null until
   // the check gives one.
   note: Note | null
+  // The links that wait for the editor, in the current section.
+  links: Link[]
   // The question that shows above the text in the ask mode.
   question: string | null
   // True when the pane asks for the whole window.

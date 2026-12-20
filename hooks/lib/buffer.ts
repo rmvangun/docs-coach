@@ -4,10 +4,11 @@
 
 // The provenance of one character, one letter per character in `kinds`:
 // `t` typed, `d` dictated, `c` corrected (a coach fix that Ryan accepted),
-// and `-` for text that the file held before the editor opened it.
-export type Kind = 't' | 'd' | 'c' | '-'
+// `l` the markup of a link that the coach added, and `-` for text that the
+// file held before the editor opened it.
+export type Kind = 't' | 'd' | 'c' | 'l' | '-'
 
-export type ProvenanceKind = 'typed' | 'dictated' | 'corrected'
+export type ProvenanceKind = 'typed' | 'dictated' | 'corrected' | 'linked'
 
 export type Span = { from: number; to: number; kind: ProvenanceKind }
 
@@ -87,6 +88,36 @@ export const replaceRange = (
   return {
     text: b.text.slice(0, from) + text + b.text.slice(to),
     kinds: b.kinds.slice(0, from) + kind.repeat(text.length) + b.kinds.slice(to),
+    caret: move(b.caret),
+    anchor: move(b.anchor),
+    goal: undefined,
+    undo: pushUndo(b, false),
+    redo: [],
+    isJoinable: false,
+  }
+}
+
+// Puts `before` in front of the range `from`..`to` and `after` behind it,
+// as one Undo step. The characters of the range keep their kinds, and the
+// caret stays on the same character.
+export const wrapRange = (
+  b: Buffer,
+  from: number,
+  to: number,
+  before: string,
+  after: string,
+  kind: Kind,
+): Buffer => {
+  const move = (at: number) =>
+    at >= to ? at + before.length + after.length : at > from ? at + before.length : at
+  return {
+    text: b.text.slice(0, from) + before + b.text.slice(from, to) + after + b.text.slice(to),
+    kinds:
+      b.kinds.slice(0, from) +
+      kind.repeat(before.length) +
+      b.kinds.slice(from, to) +
+      kind.repeat(after.length) +
+      b.kinds.slice(to),
     caret: move(b.caret),
     anchor: move(b.anchor),
     goal: undefined,
@@ -239,6 +270,7 @@ const KIND_NAMES: Record<Kind, ProvenanceKind | undefined> = {
   t: 'typed',
   d: 'dictated',
   c: 'corrected',
+  l: 'linked',
   '-': undefined,
 }
 

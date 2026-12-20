@@ -1,6 +1,7 @@
 // The data that goes between the hooks module and the editor: the editor's
 // props, and the messages that the editor posts.
 
+import type { Link } from '../../types'
 import type { Note } from './coach'
 
 // The editor commands. Each value is one or more key names, with a space
@@ -39,6 +40,9 @@ export type EditorProps = {
   // `isRevise` is true in the revise mode. Then the editor shows the note
   // above the text.
   coach: { note: Note | null; isRevise: boolean }
+  // Checked links for the current section. The editor puts each quote in a
+  // Markdown link once the caret is away from it.
+  links: Link[]
   keys: KeyMap
   // The id of the last event that the hooks module took in. The editor
   // sends each event again until it sees its id here.
@@ -71,7 +75,7 @@ export type TraceEntry = {
   mods: string
   // Milliseconds since the key before, on the editor's frame clock.
   gap: number
-  verdict: 'text' | 'command' | 'move' | 'multi' | 'burst' | 'locked' | 'ignored' | 'start' | 'note'
+  verdict: 'text' | 'command' | 'move' | 'multi' | 'burst' | 'locked' | 'ignored' | 'start' | 'note' | 'link'
   // What a command did, such as `accept: no fix`, or what the editor took
   // in, such as a new note.
   did?: string

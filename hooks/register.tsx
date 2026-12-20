@@ -5,8 +5,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer, ToolCallResult } from 'claude-code'
 
-import type { Draft, DraftSection } from '../types'
+import type { Draft, DraftSection, Link } from '../types'
 import { ASK_SYSTEM, NOTE_SYSTEM, parseReply, prompt } from './lib/check'
+import { LINK_SYSTEM, anchorLink, isUrl, linkId, linkPrompt, parseLinks } from './lib/links'
+import type { LinkCandidate } from './lib/links'
 import { KEYS, isSyncMessage, keyLabel } from './lib/protocol'
 import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
 import { draftName, isUnder, realPathOf, resolvePath } from './lib/paths'
@@ -32,6 +34,11 @@ const CHECK_SOON = 300
 const CHECK_AFTER_EDIT = 1500
 const CHECK_AFTER_ANSWER = 3000
 const CHECK_AFTER_NOTE = 800
+// The link check waits longer, so that it does not read a name that the
+// person still types.
+const LINK_AFTER_EDIT = 2500
+// The most files of the doc's folder that the link check shows the model.
+const LINK_FILES = 60
 
 // The line that shows in the ask mode when the model has no question.
 const NO_QUESTION = `The section has what its reader needs. Press ${keyLabel(KEYS.mode)} for notes on the text.`
@@ -39,7 +46,7 @@ const NO_QUESTION = `The section has what its reader needs. Press ${keyLabel(KEY
 // Change the tag when the fields of Draft change: it declines what an
 // earlier version stored, which outlives a reload.
 const draft = atom({ plugin: 'writing-coach', key: 'draft' } as const, null, {
-  shape: 'draft-2',
+  shape: 'draft-3',
 })
 
 type OpenRequest = { path: string; facts: string; sources: string[] }
@@ -106,6 +113,7 @@ export const register: Register = on => {
     if (!opened.isOpened) return { text: opened.reason }
     await show($, opened.draft.isFull)
     schedule($, CHECK_SOON)
+    scheduleLinks($, CHECK_SOON)
     return { text: `Writing Coach: ${opened.draft.path}.${traced}` }
   })
 
@@ -130,6 +138,7 @@ export const register: Register = on => {
     if (!opened.isOpened) return { deny: opened.reason }
     const placed = await show($, opened.draft.isFull)
     schedule($, CHECK_SOON)
+    scheduleLinks($, CHECK_SOON)
     const headings = opened.draft.sections.map(one => one.heading || '(no heading)')
     return {
       result: {
@@ -162,6 +171,8 @@ export const register: Register = on => {
     await saveDraft($, saved)
     const wait = checkDelay(before, saved)
     if (wait !== undefined) schedule($, wait)
+    const linkWait = linkDelay(before, saved)
+    if (linkWait !== undefined) scheduleLinks($, linkWait)
     return {}
   })
 
@@ -188,6 +199,7 @@ export const register: Register = on => {
       doc: section.body,
       kinds: section.kinds,
       coach: { note: open.mode === 'revise' ? open.note : null, isRevise: open.mode === 'revise' },
+      links: open.links,
       keys: KEYS,
       ack: open.ack,
       trace: tracing.isOn,
@@ -299,6 +311,11 @@ type Dollar = EngineInterface
 
 let timer: Timer | undefined
 let running: AbortController | undefined
+let linkTimer: Timer | undefined
+let linking: AbortController | undefined
+// The names that the link check gave for each doc, with a URL that
+// answered or not, so that it does not look them up again.
+const linked = new Map<string, string[]>()
 // The notes and questions that the coach gave, for each section, so that
 // it does not give the same one again.
 const given = new Map<string, { notes: string[]; questions: string[] }>()
@@ -312,7 +329,15 @@ function schedule($: Dollar, ms: number) {
   })
 }
 
-// The key help above the text, for the mode.
+// Runs the link check `ms` from now. A later call moves the check.
+function scheduleLinks($: Dollar, ms: number) {
+  linkTimer?.cancel()
+  linkTimer = $.clock.after(ms, () => {
+    linkTimer = undefined
+    void checkLinks($).catch(error => $.ui.log(`writing-coach: the link check failed: ${String(error)}`))
+  })
+}
+
 // The key help line under the editor. The note line in the editor shows
 // the accept key when the note has a fix.
 const hint = (open: Draft, isTerminal: boolean): string => {
@@ -437,6 +462,97 @@ const check = async ($: Dollar) => {
   })
 }
 
+// Asks the session model for links in the current section, checks each
+// one, and gives the editor the links that passed. A link to the web
+// passes when its URL answers with a 2xx status. A link to a file passes
+// when the file is in the doc's folder or under it.
+const checkLinks = async ($: Dollar) => {
+  const open = await read($, draft)
+  if (open === null) return
+  const section = open.sections[open.current]
+  if (section === undefined || section.body.trim() === '') return
+  const seen = linked.get(open.abs) ?? []
+  linking?.abort()
+  const stop = new AbortController()
+  linking = stop
+  const folder = open.abs.slice(0, open.abs.lastIndexOf('/'))
+  const files = await folderFiles($, folder)
+  const model: string = await $.session.model()
+  await log($, `links: section ${open.current}, ${section.body.length} characters`)
+  const reply = await $.model.complete(
+    {
+      model,
+      system: LINK_SYSTEM,
+      prompt: linkPrompt({ path: open.path, body: section.body, files, linked: seen }),
+      maxTokens: 500,
+      effort: 'low',
+      timeoutMs: 30000,
+    },
+    { signal: stop.signal },
+  )
+  if (linking === stop) linking = undefined
+  if (!reply.isAnswered) return
+  const found = parseLinks(reply.text, section.body).filter(one => !seen.includes(one.text))
+  if (found.length === 0) {
+    await log($, 'links: no new link')
+    return
+  }
+  const passed: Link[] = []
+  for (const one of found) {
+    if (stop.signal.aborted) return
+    const isGood = await isReachable($, one, folder)
+    await log($, `links: ${JSON.stringify(one.text)} to ${one.url}: ${isGood ? 'passed' : 'failed'}`)
+    if (isGood) {
+      passed.push({ id: linkId(one.text, one.url), from: one.from, to: one.from + one.text.length, quote: one.text, url: one.url })
+    }
+  }
+  linked.set(open.abs, [...seen, ...found.map(one => one.text)].slice(-100))
+  if (passed.length === 0) return
+  await update($, draft, now => {
+    if (now === null || now.abs !== open.abs || now.generation !== open.generation) return now
+    if (now.current !== open.current) return now
+    const text = now.sections[now.current]?.body ?? ''
+    const added = passed
+      .map(one => anchorLink(one, text))
+      .filter((one): one is Link => one !== null && !now.links.some(other => other.id === one.id))
+    return added.length === 0 ? now : { ...now, links: [...now.links, ...added] }
+  })
+}
+
+const isReachable = async ($: Dollar, link: LinkCandidate, folder: string): Promise<boolean> => {
+  if (!isUrl(link.url)) return $.fs.exists(`${folder}/${link.url}`).catch(() => false)
+  try {
+    const response = await $.http.fetch(link.url, { timeoutMs: 8000 })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+// The files and folders in `folder` and one level under it, as paths from
+// `folder`. Hidden entries are left out.
+const folderFiles = async ($: Dollar, folder: string): Promise<string[]> => {
+  const list = async (path: string) => {
+    try {
+      return (await $.fs.list(path)).filter(one => !one.name.startsWith('.'))
+    } catch {
+      return []
+    }
+  }
+  const found: string[] = []
+  for (const one of await list(folder)) {
+    if (one.kind !== 'dir') {
+      found.push(one.name)
+      continue
+    }
+    found.push(`${one.name}/`)
+    for (const inner of await list(`${folder}/${one.name}`)) {
+      found.push(`${one.name}/${inner.name}${inner.kind === 'dir' ? '/' : ''}`)
+    }
+  }
+  return found.slice(0, LINK_FILES)
+}
+
 const parseWriteArgs = (args: string): { path: string; isFull: boolean; isTrace: boolean } => {
   const words = args.trim().split(/\s+/).filter(Boolean)
   const flags = ['--full', '--trace']
@@ -516,6 +632,7 @@ const openDraft = async ($: Dollar, request: OpenRequest, isFull = false): Promi
     mode: 'ask',
     note: null,
     question: null,
+    links: [],
     isFull,
   }
   await update($, draft, () => loaded)
@@ -573,7 +690,8 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
     const sections = open.sections.map((one, i) =>
       i === open.current ? { ...one, body: message.text, kinds: message.kinds } : one,
     )
-    out = { ...out, sections, note: anchorNote(open.note, message.text) }
+    const links = open.links.map(one => anchorLink(one, message.text)).filter((one): one is Link => one !== null)
+    out = { ...out, sections, note: anchorNote(open.note, message.text), links }
   }
   for (const event of message.events) {
     if (typeof event !== 'object' || event === null || typeof event.id !== 'number') continue
@@ -583,7 +701,7 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
     if (event.type === 'section' && (event.way === 1 || event.way === -1)) {
       const current = Math.max(0, Math.min(out.sections.length - 1, out.current + event.way))
       if (current !== out.current) {
-        out = { ...out, current, generation: out.generation + 1, note: null, question: null }
+        out = { ...out, current, generation: out.generation + 1, note: null, question: null, links: [] }
       }
     } else if (event.type === 'note') {
       out = { ...out, note: null }
@@ -615,6 +733,15 @@ const checkDelay = (before: Draft, after: Draft): number | undefined => {
   const is = after.sections[after.current]?.body
   if (was === is) return undefined
   return after.mode === 'ask' ? CHECK_AFTER_ANSWER : CHECK_AFTER_EDIT
+}
+
+// Gives the wait before the next link check, or undefined when the text
+// of the section did not change.
+const linkDelay = (before: Draft, after: Draft): number | undefined => {
+  if (after.current !== before.current || after.generation !== before.generation) return CHECK_SOON
+  const was = before.sections[before.current]?.body
+  const is = after.sections[after.current]?.body
+  return was === is ? undefined : LINK_AFTER_EDIT
 }
 
 const cleanTrace = (entry: TraceEntry): TraceEntry => ({

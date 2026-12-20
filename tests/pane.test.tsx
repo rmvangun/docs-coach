@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import type { Draft, Note } from '../types'
+import type { Draft, Link, Note } from '../types'
 import { SAMPLE, SAMPLE_PATH } from './fixtures/sample'
 
 const SURFACES = ['terminal', 'desktop'] as const
@@ -20,7 +20,7 @@ const PANE = {
   },
 } as const
 
-const draftOf = (body: string, note: Note | null = null): Draft => ({
+const draftOf = (body: string, note: Note | null = null, links: Link[] = []): Draft => ({
   path: 'README.md',
   abs: '/work/README.md',
   sections: [{ heading: 'Use', body, kinds: '-'.repeat(body.length) }],
@@ -32,6 +32,7 @@ const draftOf = (body: string, note: Note | null = null): Draft => ({
   mode: note === null ? 'ask' : 'revise',
   note,
   question: null,
+  links,
   isFull: false,
 })
 
@@ -40,7 +41,7 @@ type Hooks = Parameters<TestBody>[1]
 // Stands for the engine under the hooks module: a draft in `$.state`, and
 // the store, the files and the environment that a save reaches.
 const engine = (on: Hooks, draft: Draft) => {
-  on('state.get', () => ({ value: { value: { shape: 'draft-2', value: draft }, version: 1 } }))
+  on('state.get', () => ({ value: { value: { shape: 'draft-3', value: draft }, version: 1 } }))
   on('store.set', () => ({ value: undefined }))
   on('fs.write', () => ({ value: undefined }))
   on('env.get', () => ({ value: '/home/r' }))
@@ -360,6 +361,48 @@ describe('the editor keys', () => {
   }
 })
 
+describe('the links', () => {
+  const body = 'Run Talos on the box, then check the box again.'
+  const link: Link = {
+    id: 'l1',
+    from: body.indexOf('Talos'),
+    to: body.indexOf('Talos') + 'Talos'.length,
+    quote: 'Talos',
+    url: 'https://www.talos.dev',
+  }
+
+  for (const surface of SURFACES) {
+    test(`a checked link goes around the name, and one undo takes it away (${surface})`, async ($, on) => {
+      engine(on, draftOf(body, null, [link]))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Run [Talos](https://www.talos.dev) on the box')
+
+      await ui.key({ key: 'u', ctrl: true })
+      for (let i = 0; i < 5; i++) await ui.advance(100)
+      const after = shown(await ui.drawn({ in: 'editor' }))
+      expect(after).toContain('Run Talos on the box')
+      expect(after).not.toContain('](')
+      await ui.unmount()
+    })
+
+    test(`a link waits while the caret is on the name (${surface})`, async ($, on) => {
+      const text = 'I run Talos'
+      engine(on, draftOf(text, null, [{ ...link, from: 6, to: 11 }]))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('[Talos]')
+
+      await ui.key({ key: 'home' })
+      await ui.advance(20)
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('I run [Talos](https://www.talos.dev)')
+      await ui.unmount()
+    })
+  }
+})
+
 describe('write_open', () => {
   // The fake file system: the folders and files that exist, and each
   // symbolic link with the path that it points at.
@@ -461,6 +504,48 @@ describe('write_open', () => {
     expect(opens[1]).not.toHaveProperty('placement')
   })
 
+  test('the link check gives the editor only links that answer', async ($, on) => {
+    files(on)
+    on('store.set', () => ({ value: undefined }))
+    on('fs.write', () => ({ value: undefined }))
+    on('fs.list', () => ({ value: [] }))
+    on('session.model', () => ({ value: 'the-session-model' }))
+    const fetched: string[] = []
+    on('http.fetch', (_, e) => {
+      fetched.push(e.url)
+      const ok = e.url === 'https://example.com/short'
+      return { value: { status: ok ? 200 : 404, ok, headers: {}, text: '' } }
+    })
+    on('model.complete', (_, e) => {
+      const isLinks = e.system?.includes('You add links') === true
+      const text = isLinks
+        ? JSON.stringify({
+            links: [
+              { text: 'short file', url: 'https://example.com/short' },
+              { text: 'tests', url: 'https://example.com/gone' },
+              { text: 'Sample', url: 'https://example.com/short' },
+            ],
+          })
+        : '{"answered": false}'
+      const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+      return { value: { isAnswered: true as const, text, usage } }
+    })
+    const clock = mock.clock(on)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: 'mcp__writing-coach__write_open', path: SAMPLE_PATH })
+    await clock.advance(300)
+    // The heading line takes no link, so the check does not fetch it.
+    expect(fetched.sort()).toEqual(['https://example.com/gone', 'https://example.com/short'])
+
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+    await ui.advance(20)
+    const text = shown(await ui.drawn({ in: 'editor' }))
+    expect(text).toContain('A [short file](https://example.com/short) for the tests.')
+    expect(text).not.toContain('[tests]')
+    await ui.unmount()
+  })
+
   test('/write --trace writes each check to the trace file', async ($, on) => {
     files(on)
     on('store.set', () => ({ value: undefined }))
@@ -499,6 +584,10 @@ describe('write_open', () => {
     const questions = ['Who reads this file?', 'What does the reader do first?']
     on('session.model', () => ({ value: 'the-session-model' }))
     on('model.complete', (_, e) => {
+      if (e.system?.includes('You add links') === true) {
+        const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+        return { value: { isAnswered: true as const, text: '{"links": []}', usage } }
+      }
       const isAsk = e.system?.includes('You interview them') ?? false
       asked.push({ model: e.model, prompt: e.prompt, isAsk })
       const isWaiting = e.prompt.includes('Current question: Who reads this file?')

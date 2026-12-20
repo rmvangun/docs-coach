@@ -28,6 +28,11 @@ the pane.
 
 - The plugin MUST NOT write text into the draft for the person. A note
   can offer a fix. Only the accept key applies it.
+- One exception: the editor MAY put the person's own words in a
+  Markdown link with no key. The hooks module MUST check the link first:
+  a URL must answer with a 2xx status, and a file must exist in the
+  doc's folder. The link adds markup only, never words, and one undo
+  removes it.
 - The edit gate MUST refuse a key event with more than one character,
   and keys that come faster than a person types.
 - A note is 160 characters or fewer. A note quotes 6 or fewer

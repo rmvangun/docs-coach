@@ -9,6 +9,9 @@ export type Style =
   // A marked quote that the fix replaces.
   | 'cut'
   | 'select'
+  // The words of a Markdown link, and the markup around them.
+  | 'link'
+  | 'markup'
 
 export type Cell = {
   ch: string
@@ -34,8 +37,13 @@ export type LayoutInput = {
   mark: { from: number; to: number; isCut: boolean } | null
   // The current paragraph. Text outside it is faint.
   paragraph: { start: number; end: number }
+  // The Markdown links in the text. Their words are drawn as a link, and
+  // their markup faint.
+  links?: readonly LinkMarkup[]
   columns: number
 }
+
+export type LinkMarkup = { open: number; text: number; close: number; end: number }
 
 export const layout = (input: LayoutInput): Row[] => {
   const columns = Math.max(8, input.columns)
@@ -95,6 +103,7 @@ type Line = { cells: Cell[]; start: number; end: number }
 
 const cellLines = (input: LayoutInput): Line[] => {
   const { text, caret, selection, mark, paragraph } = input
+  const links = input.links ?? []
   const lines: Line[] = []
   let cells: Cell[] = []
   let start = 0
@@ -103,6 +112,8 @@ const cellLines = (input: LayoutInput): Line[] => {
     if (i >= selection.from && i < selection.to) return 'select'
     if (mark !== null && i >= mark.from && i < mark.to) return mark.isCut ? 'cut' : 'mark'
     if (i < paragraph.start || i > paragraph.end) return 'faint'
+    const link = links.find(one => i >= one.open && i < one.end)
+    if (link !== undefined) return i >= link.text && i < link.close ? 'link' : 'markup'
     return 'text'
   }
   const pushGap = (i: number) => {

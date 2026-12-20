@@ -11,8 +11,10 @@ import { GATE, isSpecial, judge, startGate } from './lib/gate'
 import type { GateState } from './lib/gate'
 import { caretRow, layout, offsetAt, runs, verticalMove, wrapText } from './lib/layout'
 import type { Row, Style } from './lib/layout'
+import { anchorLink, linkMarkup } from './lib/links'
 import { keyLabel, matches } from './lib/protocol'
 import type { EditorEvent, EditorProps, TraceEntry } from './lib/protocol'
+import type { Link } from '../types'
 import { paragraphAt, sentences } from './lib/text'
 
 // The frame clock step. Each tick moves the editor's time on by this
@@ -26,6 +28,10 @@ const ACCENT = 'suggestion'
 // The widest text row on the desktop, in cells. A short row is easier
 // to read.
 const RICH_COLUMNS = 72
+// The caret must be this many characters away from a name before the
+// editor puts the name in a link, so that a link does not land in a word
+// that the person types.
+const LINK_GAP = 2
 
 type Model = {
   props: EditorProps
@@ -53,6 +59,11 @@ type Model = {
   isDragging: boolean
   // The last press, to find a double click.
   lastPress: { at: number; time: number }
+  // The checked links that wait for the caret to move away.
+  links: Link[]
+  // The ids of the links that the editor applied, so that an Undo of a
+  // link does not bring it back.
+  linksDone: string[]
 }
 
 type State = { m: Model; v: number }
@@ -88,6 +99,8 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     textTop: 0,
     isDragging: false,
     lastPress: { at: -1, time: -Infinity },
+    links: [],
+    linksDone: [],
   }
   record(m, '(start)', 'start', `${props.doc.length} characters`)
   let version = 0
@@ -123,6 +136,33 @@ const take = (m: Model, props: EditorProps) => {
     const fix = note.fix === undefined ? 'no fix' : `fix ${JSON.stringify(note.fix)}`
     record(m, '(note)', 'note', `${JSON.stringify(note.quote)} at ${note.from}, ${fix}`)
   }
+  m.links = props.links
+    .filter(one => !m.linksDone.includes(one.id))
+    .map(one => anchorLink(one, m.buf.text))
+    .filter((one): one is Link => one !== null)
+  applyLinks(m)
+}
+
+// Puts each waiting link in the text when the caret and the selection are
+// away from its name. This is the one edit that the coach makes without
+// the accept key: it adds the Markdown link markup around the person's
+// own words, and adds no words. One Undo takes it away. Gives true when
+// the text changed.
+const applyLinks = (m: Model): boolean => {
+  if (m.links.length === 0 || m.isDragging) return false
+  const { from: selFrom, to: selTo } = B.selection(m.buf)
+  let isChanged = false
+  for (const waiting of m.links) {
+    const link = anchorLink(waiting, m.buf.text)
+    if (link === null) continue
+    if (selTo >= link.from - LINK_GAP && selFrom <= link.to + LINK_GAP) continue
+    edit(m, B.wrapRange(m.buf, link.from, link.to, '[', `](${link.url})`, 'l'))
+    m.linksDone = [...m.linksDone, link.id].slice(-100)
+    record(m, '(link)', 'link', `${JSON.stringify(link.quote)} to ${link.url}`)
+    isChanged = true
+  }
+  m.links = m.links.filter(one => !m.linksDone.includes(one.id))
+  return isChanged
 }
 
 // Adds a trace entry that no key made.
@@ -159,6 +199,7 @@ const tick = (m: Model, surface: ClientSurface<State>): boolean => {
   catchUp(m)
   const before = m.coach
   m.coach = C.tick(m.coach, m.now, C.TIMING)
+  const isLinked = applyLinks(m)
   const isSaveDue = m.isDirty && m.now - m.lastEdit >= SAVE_AFTER
   const hasNews = isSaveDue || m.events.length > 0 || m.trace.length > 0
   if (hasNews && m.now - m.lastPost >= POST_EVERY) {
@@ -174,7 +215,7 @@ const tick = (m: Model, surface: ClientSurface<State>): boolean => {
     m.isDirty = false
     m.lastPost = m.now
   }
-  return m.coach !== before
+  return m.coach !== before || isLinked
 }
 
 const isWaiting = (m: Model, entry: TraceEntry): boolean =>
@@ -459,6 +500,7 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
         ? { from: note.from, to: note.to, isCut: coach.mode === 'offer' && note.fix !== undefined }
         : null,
     paragraph: paragraphAt(buf.text, buf.caret),
+    links: linkMarkup(buf.text),
     columns,
   })
   const room = Math.max(1, surface.rows - panel.length)
@@ -545,6 +587,8 @@ const RICH_STYLES: Record<Style, Record<string, unknown>> = {
   mark: { color: ACCENT, underline: true },
   cut: { strikethrough: true, dimColor: true },
   select: { backgroundColor: 'subtle' },
+  link: { color: ACCENT, underline: true },
+  markup: { dimColor: true },
 }
 
 // The rows that the note area above the text has in the revise mode. It
@@ -604,4 +648,6 @@ const STYLES: Record<Style, Record<string, unknown>> = {
   mark: { color: ACCENT, underline: true },
   cut: { color: ACCENT, strikethrough: true },
   select: { inverse: true, dimColor: true },
+  link: { color: ACCENT },
+  markup: { dimColor: true },
 }

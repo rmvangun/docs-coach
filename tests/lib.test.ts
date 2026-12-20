@@ -6,6 +6,7 @@ import * as C from '../hooks/lib/coach'
 import { GATE, judge, startGate } from '../hooks/lib/gate'
 import { draftName, isUnder, realPathOf, resolvePath } from '../hooks/lib/paths'
 import type { Look } from '../hooks/lib/paths'
+import { anchorLink, isLinkable, linkMarkup, parseLinks } from '../hooks/lib/links'
 import { findQuote, joinSections, sentences, splitSections } from '../hooks/lib/text'
 
 describe('gate', () => {
@@ -290,5 +291,57 @@ describe('the coach check', () => {
     expect(text).toContain('Section: Use')
     expect(text).toContain('- Name the script.')
     expect(text).toContain(body)
+  })
+})
+
+describe('links', () => {
+  const body = '# Talos\n\nRun Talos with `talosctl`, and see [Talos](https://talos.dev) and README.md.'
+
+  test('a link goes on the first name that can take one', async () => {
+    const found = parseLinks('{"links": [{"text": "Talos", "url": "https://www.talos.dev"}]}', body)
+    expect(found).toEqual([{ text: 'Talos', from: body.indexOf('Run Talos') + 4, url: 'https://www.talos.dev' }])
+  })
+
+  test('code, a link, a heading, and a part of a word take no link', async () => {
+    expect(isLinkable(body, body.indexOf('talosctl'), body.indexOf('talosctl') + 8)).toBe(false)
+    expect(isLinkable(body, body.indexOf('[Talos]') + 1, body.indexOf('[Talos]') + 6)).toBe(false)
+    expect(isLinkable(body, 2, 7)).toBe(false)
+    expect(isLinkable(body, body.indexOf('talosctl'), body.indexOf('talosctl') + 5)).toBe(false)
+  })
+
+  test('a reply with a bad URL, a long name, or a name that is not in the text gives no link', async () => {
+    const reply = JSON.stringify({
+      links: [
+        { text: 'README.md', url: '../secret.md' },
+        { text: 'Run Talos with talosctl and see more', url: 'https://example.com' },
+        { text: 'Kubernetes', url: 'https://kubernetes.io' },
+        { text: 'README.md', url: 'javascript:alert(1)' },
+      ],
+    })
+    expect(parseLinks(reply, body)).toEqual([])
+    expect(parseLinks('no JSON here', body)).toEqual([])
+  })
+
+  test('a file of the folder is a link target', async () => {
+    const found = parseLinks('{"links": [{"text": "README.md", "url": "docs/README.md"}]}', body)
+    expect(found.map(one => one.url)).toEqual(['docs/README.md'])
+  })
+
+  test('a link follows its name, and drops when the name is in a link', async () => {
+    const link = { id: 'l', from: 4, to: 9, quote: 'Talos', url: 'https://talos.dev' }
+    expect(anchorLink(link, 'Now run Talos.')).toMatchObject({ from: 8, to: 13 })
+    expect(anchorLink(link, 'Run [Talos](https://talos.dev).')).toBe(null)
+  })
+
+  test('the markup of a link is found around its words', async () => {
+    expect(linkMarkup('See [Talos](https://talos.dev).')).toEqual([{ open: 4, text: 5, close: 10, end: 30 }])
+  })
+
+  test('a wrapped range is one undo step and keeps its kinds', async () => {
+    const b = B.wrapRange(B.createBuffer('Run Talos now', 'ttttddddttttt'), 4, 9, '[', '](u)', 'l')
+    expect(b.text).toBe('Run [Talos](u) now')
+    expect(b.kinds).toBe('ttttlddddtlllltttt')
+    expect(b.caret).toBe(b.text.length)
+    expect(B.undo(b).text).toBe('Run Talos now')
   })
 })

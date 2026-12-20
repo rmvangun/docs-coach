@@ -3,7 +3,8 @@
 Writing Coach is a Claude Code plugin. It opens a writing pane beside
 the chat. The coach asks you questions, and you answer them in the doc
 in your own words. When you have a draft, the coach gives notes on it.
-Claude does not write the text.
+Claude does not write the text. The one change that the coach makes
+by itself is a link around a name that you wrote.
 
 ## Install
 
@@ -63,6 +64,14 @@ questions.
 | `ctrl+a` | Accept the fix that the note gives. When the note asks a question, open a line for your answer. |
 | `ctrl+u`, `ctrl+y` | Undo, redo. On the desktop, `cmd+z` and `cmd+shift+z` also work. |
 | `pageup`, `pagedown` | Go to the previous or next section |
+
+In both modes the coach looks for names that a reader can follow, such
+as a tool, a project, or a file next to the doc. It checks each link
+first: a web page must answer, and a file must exist in the doc's
+folder. When the caret is away from the name, the editor puts the name
+in a Markdown link, as in `[Talos](https://www.talos.dev)`. It adds the
+markup only, never words, and it links the first mention of a name.
+Press undo to take a link away. The coach does not add it again.
 
 The editor accepts typed keys only. It refuses a paste and text that
 comes faster than a person types.

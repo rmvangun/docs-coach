@@ -123,7 +123,7 @@ var applyCoverage = (statuses, replies, doc) => statuses.map((status) => {
   if ((state === "covered" || state === "partly") && !isProven) state = "open";
   if (state === "check" && !isProven) state = "partly";
   if (state === "check" && reply2.detail === "") state = "partly";
-  return { ...status, state, detail: state === "check" ? reply2.detail : "" };
+  return { ...status, state, detail: state === "check" || state === "partly" ? reply2.detail : "" };
 });
 var markHeadings = (statuses, brief, doc) => statuses.map((status) => {
   const topic = brief.topics.find((one) => one.id === status.id);

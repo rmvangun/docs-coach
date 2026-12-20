@@ -186,8 +186,10 @@ const renderCoverage = (): void => {
     head.append(el('span', 'topic-title', topic.title), el('span', 'topic-state', label(status)))
     row.append(head)
     row.append(el('div', 'meta', `${topic.level === 'required' ? 'Required' : 'Suggested'} · ${topic.source}`))
-    if (status.state === 'check' && status.detail !== '' && !status.skipped) {
-      row.append(el('div', 'detail', status.detail))
+    if ((status.state === 'check' || status.state === 'partly') && status.detail !== '' && !status.skipped) {
+      const detail = el('div', 'detail')
+      detail.append(el('b', '', status.state === 'check' ? 'Check: ' : 'Missing: '), document.createTextNode(status.detail))
+      row.append(detail)
     }
     row.append(
       button(status.skipped ? 'Needed' : 'Not needed', () => {

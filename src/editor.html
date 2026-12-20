@@ -5,41 +5,61 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Writing Coach</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 14px; }
-  html, body { height: 100%; margin: 0; }
+  :root {
+    color-scheme: light dark;
+    --bg: #faf8f5; --surface: #f2efe9; --text: #2b2926; --muted: #766f64; --line: #e0dbd1;
+    --accent: #a85f17; --ok: #4a7340; --warn: #9a6410; --select: #ead9b9;
+    --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-family: var(--ui); font-size: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1b19; --surface: #242220; --text: #e9e5dc; --muted: #a09a8e; --line: #36332e;
+      --accent: #e3a95c; --ok: #9cc481; --warn: #e3a95c; --select: #4d4331;
+    }
+  }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); }
   body { display: flex; flex-direction: column; }
-  header { display: flex; gap: 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid #8885; }
-  header #path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; font-size: 12px; }
-  header #status { font-size: 12px; opacity: .85; }
+  header { display: flex; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  header #path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+  header #status { font-size: 12px; color: var(--muted); }
   main { flex: 1; display: grid; grid-template-columns: 60fr 40fr; min-height: 0; }
-  #editor { min-height: 0; border-right: 1px solid #8885; }
-  .cm-editor { height: 100%; font-size: 16px; }
-  .cm-scroller { overflow: auto; line-height: 1.6; padding: 12px 8px; }
-  .cm-content { max-width: 46rem; }
+  #editor { min-height: 0; border-right: 1px solid var(--line); }
+  .cm-editor { height: 100%; background: var(--bg); color: var(--text); font-size: 15px; }
+  .cm-editor .cm-scroller { overflow: auto; font-family: var(--mono); line-height: 1.75; padding: 20px 16px; }
+  .cm-editor .cm-content { max-width: 46rem; margin: 0 auto; caret-color: var(--accent); }
   .cm-editor.cm-focused { outline: none; }
-  .cm-note-quote { text-decoration: underline wavy #c28a00; text-underline-offset: 3px; }
-  .ghost { margin: 12px 0 0 6px; padding: 8px 10px; border: 1px dashed #8889; border-radius: 6px; opacity: .6; cursor: pointer; }
-  .ghost pre { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, monospace; }
-  .ghost-hint { margin-top: 6px; font-size: 11px; opacity: .8; }
-  .ghost-selected { opacity: 1; border-style: solid; border-color: #4a8cff; }
-  aside { overflow: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 16px; }
-  aside h2.cap { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; opacity: .65; }
-  .question-text { font-size: 16px; margin: 0 0 6px; }
-  .meta { margin: 2px 0 6px; font-size: 11px; opacity: .65; }
+  .cm-editor .cm-cursorLayer .cm-cursor,
+  .cm-editor .cm-cursorLayer .cm-dropCursor { border-left: 2px solid var(--accent); margin-left: -1px; }
+  .cm-editor .cm-selectionLayer .cm-selectionBackground,
+  .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground { background: var(--select) !important; }
+  .cm-editor .cm-line ::selection { background: var(--select); }
+  .cm-note-quote { text-decoration: underline wavy var(--warn); text-underline-offset: 4px; }
+  .ghost { margin: 14px 0 0 6px; padding: 10px 12px; border: 1px dashed var(--muted); border-radius: 8px; opacity: .65; cursor: pointer; }
+  .ghost pre { margin: 0; white-space: pre-wrap; font: 13px/1.55 var(--mono); }
+  .ghost-hint { margin-top: 6px; font-size: 11px; color: var(--muted); }
+  .ghost-selected { opacity: 1; border-style: solid; border-color: var(--accent); }
+  aside { overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 22px; background: var(--surface); }
+  aside h2.cap { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .question-text { font-size: 17px; line-height: 1.4; margin: 0 0 6px; }
+  .meta { margin: 2px 0 6px; font-size: 11px; color: var(--muted); }
   .topics { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .topic { padding: 6px 8px; border: 1px solid #8885; border-radius: 6px; }
+  .topic { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
   .topic-head { display: flex; justify-content: space-between; gap: 8px; }
-  .topic-state { font-size: 12px; opacity: .8; }
-  .state-covered .topic-state { color: #2e7d32; }
-  .state-check .topic-state { color: #b26a00; }
+  .topic-state { font-size: 12px; color: var(--muted); }
+  .state-covered .topic-state { color: var(--ok); }
+  .state-check .topic-state, .state-partly .topic-state { color: var(--warn); }
   .state-skipped { opacity: .6; }
-  .detail { margin: 4px 0; font-size: 12px; }
-  .note { padding: 8px; border: 1px solid #c28a0088; border-radius: 6px; margin-bottom: 8px; }
-  .note p { margin: 0 0 4px; }
-  .done { font-size: 12px; color: #2e7d32; }
-  .btn { font: inherit; padding: 3px 10px; border: 1px solid #8887; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
-  .btn.small { font-size: 12px; padding: 1px 8px; }
-  .btn:hover { background: #8883; }
+  .detail { margin: 4px 0 6px; font-size: 12px; line-height: 1.45; color: var(--text); }
+  .detail b { font-weight: 600; color: var(--warn); }
+  .note { padding: 10px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); border-radius: 8px; margin-bottom: 8px; background: var(--bg); }
+  .note p { margin: 0 0 4px; line-height: 1.45; }
+  .done { font-size: 12px; color: var(--ok); }
+  .btn { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  .btn.small { font-size: 12px; padding: 1px 8px; color: var(--muted); }
+  .btn:hover { background: var(--bg); border-color: var(--muted); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 </style>
 </head>
 <body>

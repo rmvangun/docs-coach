@@ -114,6 +114,17 @@ describe('coverage', () => {
     expect(applyCoverage(initStatuses(brief), reply(''), doc)[0]?.state).toBe('partly')
   })
 
+  test('partly keeps the detail that says what is missing', async () => {
+    const reply = (state: 'partly' | 'covered', detail: string) => [
+      { id: 'install', state, evidence: 'installs with one command', detail },
+    ]
+    expect(applyCoverage(initStatuses(brief), reply('partly', 'The README installs with npm ci.'), doc)[0]).toMatchObject({
+      state: 'partly',
+      detail: 'The README installs with npm ci.',
+    })
+    expect(applyCoverage(initStatuses(brief), reply('covered', 'ignored'), doc)[0]?.detail).toBe('')
+  })
+
   test('a topic that the reply leaves out keeps its state', async () => {
     const before = initStatuses(brief).map(one => ({ ...one, state: 'partly' as const }))
     expect(applyCoverage(before, [], doc).map(one => one.state)).toEqual(['partly', 'partly', 'partly'])

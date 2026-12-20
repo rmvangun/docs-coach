@@ -67,7 +67,9 @@ export const hasEvidence = (evidence: string, doc: string): boolean => {
 // Applies the model's reply to `statuses`. A topic that the reply leaves
 // out keeps its state. A claim of `partly` or `covered` needs evidence
 // in the draft, and without it the state is `open`. A `check` claim needs
-// evidence and a detail, and without them the state is `partly`.
+// evidence and a detail, and without them the state is `partly`. Only
+// `partly` and `check` keep a detail: what the draft still lacks, or the
+// detail to check.
 export const applyCoverage = (
   statuses: TopicStatus[],
   replies: CoverReply[],
@@ -81,7 +83,7 @@ export const applyCoverage = (
     if ((state === 'covered' || state === 'partly') && !isProven) state = 'open'
     if (state === 'check' && !isProven) state = 'partly'
     if (state === 'check' && reply.detail === '') state = 'partly'
-    return { ...status, state, detail: state === 'check' ? reply.detail : '' }
+    return { ...status, state, detail: state === 'check' || state === 'partly' ? reply.detail : '' }
   })
 
 // Marks each topic whose header the draft holds. A topic with a header and

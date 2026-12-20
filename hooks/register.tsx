@@ -8,7 +8,8 @@ import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import type { Draft, DraftSection } from '../types'
 import { KEYS, isSyncMessage } from './lib/protocol'
 import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
-import { draftName, isUnder, resolvePath } from './lib/paths'
+import { draftName, isUnder, realPathOf, resolvePath } from './lib/paths'
+import type { Look } from './lib/paths'
 import { joinSections, splitSections } from './lib/text'
 
 const PANE = 'writing-coach'
@@ -244,13 +245,23 @@ const openDraft = async ($: Dollar, request: OpenRequest, isFull = false): Promi
   const userHome = await home($)
   const abs = resolvePath(cwd, request.path, userHome)
   const folders = [cwd, root, ...(await addedFolders($))]
-  if (!folders.some(folder => isUnder(abs, resolvePath('/', folder, userHome)))) {
+  // Compare where the path and the folders land, so that a symbolic link
+  // in a working folder cannot open a file outside all of them.
+  const look: Look = {
+    stat: (path, options) => $.fs.stat(path, options),
+    exists: path => $.fs.exists(path),
+  }
+  const real = await realPathOf(look, abs)
+  const realFolders = await Promise.all(folders.map(one => realPathOf(look, resolvePath('/', one, userHome))))
+  const isInside =
+    real !== undefined && realFolders.some(folder => folder !== undefined && isUnder(real, folder))
+  if (!isInside) {
     return {
       isOpened: false,
       reason: `${request.path} is not under a working folder of this session (${folders.join(', ')}).`,
     }
   }
-  if (!/\.(md|markdown|mdx|txt)$/i.test(abs)) {
+  if (!/\.(md|markdown|mdx|txt)$/i.test(abs) || !/\.(md|markdown|mdx|txt)$/i.test(real)) {
     return { isOpened: false, reason: `${request.path} is not a Markdown file.` }
   }
   const before = await read($, draft)
@@ -261,8 +272,8 @@ const openDraft = async ($: Dollar, request: OpenRequest, isFull = false): Promi
   if (isStoredDraft(stored)) {
     sections = stored.sections
     current = Math.min(stored.current, sections.length - 1)
-  } else if (await $.fs.exists(abs)) {
-    const text: string = await $.fs.read(abs)
+  } else if (await $.fs.exists(real)) {
+    const text: string = await $.fs.read(real)
     sections = splitSections(text).map(one => ({ ...one, kinds: '-'.repeat(one.body.length) }))
   } else {
     sections = [{ heading: '', body: '', kinds: '' }]

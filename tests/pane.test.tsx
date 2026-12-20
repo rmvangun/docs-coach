@@ -168,15 +168,32 @@ describe('the coach caret', () => {
 })
 
 describe('write_open', () => {
-  const files = (on: Hooks, opens: unknown[] = []) => {
+  // The fake file system: the folders and files that exist, and each
+  // symbolic link with the path that it points at.
+  const PLACES = ['/', '/work', '/work/docs', `/work/${SAMPLE_PATH}`, '/etc', '/etc/notes.md']
+  const LINKS: Record<string, string> = {
+    '/work/notes.md': '/etc/notes.md',
+    '/work/out': '/etc',
+    '/work/alias.md': `/work/${SAMPLE_PATH}`,
+  }
+
+  const files = (on: Hooks, opens: unknown[] = [], reads: string[] = []) => {
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     on('command.register', () => ({ value: { command: 'write' } }))
     on('tool.register', () => ({ value: { tool: 'mcp__writing-coach__write_open' } }))
     on('session.cwd', () => ({ value: '/work' }))
     on('session.root', () => ({ value: '/work' }))
     on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/r' : undefined }))
-    on('fs.exists', (_, e) => ({ value: e.path === `/work/${SAMPLE_PATH}` }))
-    on('fs.read', () => ({ value: SAMPLE }))
+    on('fs.stat', (_, e) => {
+      const real = LINKS[e.path] ?? (PLACES.includes(e.path) ? e.path : undefined)
+      if (real === undefined) return { deny: `stat ${e.path} failed: ENOENT` }
+      return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: e.path in LINKS, realPath: real } }
+    })
+    on('fs.exists', (_, e) => ({ value: PLACES.includes(e.path) || e.path in LINKS }))
+    on('fs.read', (_, e) => {
+      reads.push(e.path)
+      return { value: SAMPLE }
+    })
     on('store.get', () => ({ value: undefined }))
     on('ui.open', (_, e) => {
       opens.push(e)
@@ -213,6 +230,31 @@ describe('write_open', () => {
       path: '../etc/notes.md',
     })
     expect(JSON.stringify(called)).toContain('not under a working folder')
+  })
+
+  test('refuses a link in a working folder that points outside', async ($, on) => {
+    const reads: string[] = []
+    files(on, [], reads)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const called = await $.tool.call({ tool: 'mcp__writing-coach__write_open', path: 'notes.md' })
+    expect(JSON.stringify(called)).toContain('not under a working folder')
+    expect(reads).toEqual([])
+  })
+
+  test('refuses a new file in a linked folder that points outside', async ($, on) => {
+    files(on)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const called = await $.tool.call({ tool: 'mcp__writing-coach__write_open', path: 'out/new.md' })
+    expect(JSON.stringify(called)).toContain('not under a working folder')
+  })
+
+  test('opens a link that stays in a working folder and reads the file it points at', async ($, on) => {
+    const reads: string[] = []
+    files(on, [], reads)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const called = await $.tool.call({ tool: 'mcp__writing-coach__write_open', path: 'alias.md' })
+    expect(called).toMatchObject({ result: { sections: ['(no heading)', 'Install', 'Use', 'Limits'] } })
+    expect(reads).toEqual([`/work/${SAMPLE_PATH}`])
   })
 
   test('/write --full seats the pane full', async ($, on) => {

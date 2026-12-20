@@ -3,7 +3,8 @@ import { describe, expect, test } from 'claude-code/testing'
 import * as B from '../hooks/lib/buffer'
 import * as C from '../hooks/lib/coach'
 import { GATE, judge, startGate } from '../hooks/lib/gate'
-import { draftName, isUnder, resolvePath } from '../hooks/lib/paths'
+import { draftName, isUnder, realPathOf, resolvePath } from '../hooks/lib/paths'
+import type { Look } from '../hooks/lib/paths'
 import { joinSections, sentences, splitSections } from '../hooks/lib/text'
 
 describe('gate', () => {
@@ -148,6 +149,38 @@ describe('paths', () => {
   })
 
   test('a draft name has only letters, digits and hyphens', async () => {
-    expect(draftName('/work/repo/README.md')).toBe('work-repo-README-md')
+    expect(draftName('/work/repo/README.md')).toMatch(/^work-repo-README-md-[0-9a-f]{8}$/)
+  })
+
+  test('two paths with the same letters give different draft names', async () => {
+    expect(draftName('/a/b-c.md')).not.toBe(draftName('/a-b/c.md'))
+    expect(draftName('/a/b-c.md')).toBe(draftName('/a/b-c.md'))
+  })
+
+  // A file system with `/work`, a link `/work/out` to `/etc`, and a path
+  // `/work/held` that exists but that a hook will not resolve.
+  const look: Look = {
+    stat: async path => {
+      if (path === '/' || path === '/work' || path === '/etc') return { realPath: path }
+      if (path === '/work/out') return { realPath: '/etc' }
+      if (path === '/work/held') return {}
+      throw new Error(`stat ${path} failed: ENOENT`)
+    },
+    exists: async path => ['/', '/work', '/etc', '/work/out', '/work/held'].includes(path),
+  }
+
+  test('a real path follows each link', async () => {
+    expect(await realPathOf(look, '/work')).toBe('/work')
+    expect(await realPathOf(look, '/work/out')).toBe('/etc')
+  })
+
+  test('a path that does not exist lands under the nearest folder that does', async () => {
+    expect(await realPathOf(look, '/work/docs/new.md')).toBe('/work/docs/new.md')
+    expect(await realPathOf(look, '/work/out/new.md')).toBe('/etc/new.md')
+  })
+
+  test('a path that exists but does not resolve has no real path', async () => {
+    expect(await realPathOf(look, '/work/held')).toBeUndefined()
+    expect(await realPathOf(look, '/work/held/x.md')).toBeUndefined()
   })
 })

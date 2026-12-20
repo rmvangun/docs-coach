@@ -8,7 +8,7 @@ has to cover, and leaves short notes. The coach does not write your text.
 ## Install
 
 ```
-/plugin install docs-coach --marketplace rmvangun/writing-coach
+/plugin install docs-coach --marketplace rmvangun/docs-coach
 ```
 
 The plugin needs Node 20 or later. It needs no API key. The checks use the

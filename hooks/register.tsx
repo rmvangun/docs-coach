@@ -411,7 +411,7 @@ const check = async ($: Dollar) => {
   )
   if (running === stop) running = undefined
   if (!reply.isAnswered) {
-    await log($, 'check: no reply from the model')
+    await log($, `check: no reply from the model: ${reply.reason}`)
     return
   }
   await log($, `reply: ${reply.text}`)
@@ -491,7 +491,11 @@ const checkLinks = async ($: Dollar) => {
     { signal: stop.signal },
   )
   if (linking === stop) linking = undefined
-  if (!reply.isAnswered) return
+  if (!reply.isAnswered) {
+    await log($, `links: no reply from the model: ${reply.reason}`)
+    return
+  }
+  await log($, `links: reply: ${reply.text}`)
   const found = parseLinks(reply.text, section.body).filter(one => !seen.includes(one.text))
   if (found.length === 0) {
     await log($, 'links: no new link')

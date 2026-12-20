@@ -14,7 +14,7 @@ export type Style =
 export type Cell = {
   ch: string
   // The text offset the cell stands at. A cell that the text does not hold
-  // (the fix, the question, a caret after the end) has the offset of the
+  // (the fix, a caret after the end) has the offset of the
   // character after it.
   at: number
   style: Style
@@ -36,8 +36,6 @@ export type LayoutInput = {
   mark: { from: number; to: number } | null
   // Gray replacement text that shows after the marked span.
   fix: string | null
-  // A gray question that shows after the end of the text.
-  question: string | null
   // Lines that show below the row that holds the end of the marked span.
   noteLines: string[]
   // The current paragraph. Text outside it is faint.
@@ -92,7 +90,7 @@ export const verticalMove = (
 type Line = { cells: Cell[]; start: number; end: number }
 
 const cellLines = (input: LayoutInput): Line[] => {
-  const { text, caret, selection, coachAt, mark, fix, question, paragraph } = input
+  const { text, caret, selection, coachAt, mark, fix, paragraph } = input
   const lines: Line[] = []
   let cells: Cell[] = []
   let start = 0
@@ -116,11 +114,6 @@ const cellLines = (input: LayoutInput): Line[] => {
     }
     if (i === text.length) {
       pushGap(i)
-      if (question !== null && question !== '') {
-        for (const ch of Array.from(` ${question}`)) {
-          cells.push({ ch, at: i, style: 'ghost' })
-        }
-      }
       lines.push({ cells, start, end: i })
       break
     }

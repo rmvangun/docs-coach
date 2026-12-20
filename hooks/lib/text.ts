@@ -125,3 +125,28 @@ const trimEnd = (text: string, start: number, end: number): number => {
   while (next > start && /\s/.test(text[next - 1] ?? '')) next--
   return next
 }
+
+export const isWordChar = (ch: string | undefined): boolean =>
+  ch !== undefined && /[\p{L}\p{N}]/u.test(ch)
+
+// True when `quote` is in `text` at `at` and does not start or end in the
+// middle of a word. "may still chang" is not at a word end in "may still
+// change.".
+export const isQuoteAt = (text: string, quote: string, at: number): boolean =>
+  quote !== '' &&
+  at >= 0 &&
+  text.startsWith(quote, at) &&
+  !(isWordChar(quote[0]) && isWordChar(text[at - 1])) &&
+  !(isWordChar(quote[quote.length - 1]) && isWordChar(text[at + quote.length]))
+
+// Gives the offset of the match of `quote` in `text` that is nearest to
+// `near` and that `isQuoteAt` accepts, or -1 when there is none.
+export const findQuote = (text: string, quote: string, near: number): number => {
+  if (quote === '') return -1
+  let best = -1
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+    if (!isQuoteAt(text, quote, at)) continue
+    if (best < 0 || Math.abs(at - near) < Math.abs(best - near)) best = at
+  }
+  return best
+}

@@ -13,6 +13,7 @@ export type KeyMap = {
   redo: string
   next: string
   previous: string
+  mode: string
 }
 
 // Escape, ctrl+c, ctrl+d, ctrl+o, ctrl+t and ctrl+x never reach the
@@ -26,6 +27,7 @@ export const KEYS: KeyMap = {
   redo: 'ctrl+y',
   next: 'pagedown',
   previous: 'pageup',
+  mode: 'ctrl+r',
 }
 
 export type EditorProps = {
@@ -34,7 +36,7 @@ export type EditorProps = {
   docId: string
   doc: string
   kinds: string
-  coach: { note: Note | null; question: string | null }
+  coach: { note: Note | null }
   keys: KeyMap
   // The id of the last event that the hooks module took in. The editor
   // sends each event again until it sees its id here.
@@ -50,6 +52,10 @@ export type EditorProps = {
 export type EditorEvent =
   | { id: number; type: 'note'; note: string; action: 'accept' | 'dismiss' | 'go' }
   | { id: number; type: 'section'; way: -1 | 1 }
+  // The mode key: change between questions and notes.
+  | { id: number; type: 'mode' }
+  // The dismiss key with no note on the text: ask a different question.
+  | { id: number; type: 'skip' }
 
 // One key as the editor got it, for the trace.
 export type TraceEntry = {

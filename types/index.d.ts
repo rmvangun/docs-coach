@@ -6,6 +6,9 @@ export type Note = {
   // The span of the note, as offsets in the section text.
   from: number
   to: number
+  // The text of the span when the coach gave the note. The editor drops
+  // the note when this text changes.
+  quote?: string
   text: string
   // Replacement text for the span. The accept key applies it.
   fix?: string
@@ -38,9 +41,13 @@ export type Draft = {
   // gives none.
   facts: string
   sources: string[]
-  // The note that the coach caret reads to. Null until the check gives one.
+  // `ask`: the coach asks questions, and Ryan answers them in the text.
+  // `revise`: the coach gives notes on the text. The mode key changes it.
+  mode: 'ask' | 'revise'
+  // The note that the coach caret reads to, in the revise mode. Null until
+  // the check gives one.
   note: Note | null
-  // The gray question that shows after the end of the text.
+  // The question that shows above the text in the ask mode.
   question: string | null
   // True when the pane asks for the whole window.
   isFull: boolean

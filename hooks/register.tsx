@@ -6,12 +6,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer, ToolCallResult } from 'claude-code'
 
 import type { Draft, DraftSection } from '../types'
-import { SYSTEM, parseReply, prompt } from './lib/check'
+import { ASK_SYSTEM, NOTE_SYSTEM, parseReply, prompt } from './lib/check'
 import { KEYS, isSyncMessage } from './lib/protocol'
 import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
 import { draftName, isUnder, realPathOf, resolvePath } from './lib/paths'
 import type { Look } from './lib/paths'
-import { joinSections, splitSections } from './lib/text'
+import { findQuote, joinSections, splitSections } from './lib/text'
 
 const PANE = 'writing-coach'
 const TITLE = 'Writing Coach'
@@ -21,16 +21,22 @@ const DRAFTS = 'writing-coach/drafts'
 const TRACE_FILE = 'writing-coach/trace.json'
 
 // How long the hooks module waits before it runs the coach check. A new
-// section gets a question soon. After an edit, the check waits for the
-// person to stop: the editor sends the text 500 ms after the last key.
+// section, a new mode, or a skipped question gets a check soon. After an
+// edit, the check waits for the person to stop: the editor sends the text
+// 500 ms after the last key. An answer gets a longer wait, so that a short
+// stop in an answer does not change the question.
 const CHECK_SOON = 300
 const CHECK_AFTER_EDIT = 1500
+const CHECK_AFTER_ANSWER = 3000
 const CHECK_AFTER_NOTE = 800
+
+// The line that shows in the ask mode when the model has no question.
+const NO_QUESTION = `The section has what its reader needs. Press ${KEYS.mode} for notes on the text.`
 
 // Change the tag when the fields of Draft change: it declines what an
 // earlier version stored, which outlives a reload.
 const draft = atom({ plugin: 'writing-coach', key: 'draft' } as const, null, {
-  shape: 'draft-1',
+  shape: 'draft-2',
 })
 
 type OpenRequest = { path: string; facts: string; sources: string[] }
@@ -175,7 +181,7 @@ export const register: Register = on => {
       docId: `${open.abs}#${open.current}#${open.generation}`,
       doc: section.body,
       kinds: section.kinds,
-      coach: { note: open.note, question: open.question },
+      coach: { note: open.mode === 'revise' ? open.note : null },
       keys: KEYS,
       ack: open.ack,
       trace: isTracing,
@@ -206,10 +212,15 @@ export const register: Register = on => {
           </Box>
         )}
         <Box>
-          <Text dimColor>
-            {`Write in your own words. When you stop, the coach gives a note or asks a question.  ${KEYS.previous}/${KEYS.next} section  ${KEYS.undo} undo  ${KEYS.redo} redo`}
-          </Text>
+          <Text dimColor>{hint(open)}</Text>
         </Box>
+        {open.mode === 'ask' && (
+          <Box>
+            <Text bold color="claude">
+              {open.question ?? 'The coach reads the section…'}
+            </Text>
+          </Box>
+        )}
         <Box>
           <Text> </Text>
         </Box>
@@ -251,9 +262,17 @@ function schedule($: Dollar, ms: number) {
   })
 }
 
-// Asks the session model for a note and a question on the current
-// section. The reply is used only when the section text did not change
-// while the model read it.
+// The key help above the text, for the mode.
+const hint = (open: Draft): string => {
+  const keys = `${KEYS.previous}/${KEYS.next} section  ${KEYS.undo} undo  ${KEYS.redo} redo`
+  return open.mode === 'ask'
+    ? `Answer each question in the text, in your own words.  ${KEYS.dismiss} skip  ${KEYS.mode} notes  ${keys}`
+    : `The coach gives notes on the text.  ${KEYS.accept} accept  ${KEYS.dismiss} dismiss  ${KEYS.mode} questions  ${keys}`
+}
+
+// Asks the session model for a question (the ask mode) or a note (the
+// revise mode) on the current section. The reply is used only when the
+// section text and the mode did not change while the model read it.
 const check = async ($: Dollar) => {
   const open = await read($, draft)
   if (open === null) return
@@ -268,7 +287,7 @@ const check = async ($: Dollar) => {
   const reply = await $.model.complete(
     {
       model,
-      system: SYSTEM,
+      system: open.mode === 'ask' ? ASK_SYSTEM : NOTE_SYSTEM,
       prompt: prompt({
         path: open.path,
         heading: section.heading,
@@ -288,16 +307,23 @@ const check = async ($: Dollar) => {
   if (!reply.isAnswered) return
   const result = parseReply(reply.text, section.body)
   if (result === undefined) return
-  const note = result.note !== null && !seen.notes.includes(result.note.text) ? result.note : null
+  const isAsk = open.mode === 'ask'
+  const note =
+    !isAsk && result.note !== null && !seen.notes.includes(result.note.text) ? result.note : null
   const question =
-    result.question !== null && !seen.questions.includes(result.question) ? result.question : null
-  if (note === null && question === null) return
+    isAsk && result.question !== null && !seen.questions.includes(result.question)
+      ? result.question
+      : null
+  const isDone = isAsk && question === null && result.isDone
+  if (note === null && question === null && !isDone) return
   let isApplied = false
   await update($, draft, now => {
     if (now === null || now.abs !== open.abs || now.generation !== open.generation) return now
     if (now.current !== open.current || now.sections[now.current]?.body !== section.body) return now
+    if (now.mode !== open.mode) return now
     isApplied = true
-    return { ...now, note: note ?? now.note, question: question ?? now.question }
+    if (isAsk) return { ...now, question: question ?? NO_QUESTION }
+    return { ...now, note: note ?? now.note }
   })
   if (!isApplied) return
   given.set(key, {
@@ -378,6 +404,7 @@ const openDraft = async ($: Dollar, request: OpenRequest, isFull = false): Promi
     ack: before?.ack ?? 0,
     facts: request.facts,
     sources: request.sources,
+    mode: 'ask',
     note: null,
     question: null,
     isFull,
@@ -437,7 +464,7 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
     const sections = open.sections.map((one, i) =>
       i === open.current ? { ...one, body: message.text, kinds: message.kinds } : one,
     )
-    out = { ...out, sections }
+    out = { ...out, sections, note: anchorNote(open.note, message.text) }
   }
   for (const event of message.events) {
     if (typeof event !== 'object' || event === null || typeof event.id !== 'number') continue
@@ -451,19 +478,34 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
       }
     } else if (event.type === 'note') {
       out = { ...out, note: null }
+    } else if (event.type === 'mode') {
+      out = { ...out, mode: out.mode === 'ask' ? 'revise' : 'ask', note: null, question: null }
+    } else if (event.type === 'skip' && out.mode === 'ask') {
+      out = { ...out, question: null }
     }
   }
   return out
+}
+
+// Moves the note to its quote in the new text, or gives null when the
+// quote is not there.
+const anchorNote = (note: Draft['note'], text: string): Draft['note'] => {
+  if (note === null || note.quote === undefined) return note
+  const from = findQuote(text, note.quote, note.from)
+  return from < 0 ? null : { ...note, from, to: from + note.quote.length }
 }
 
 // Gives the wait before the next coach check, or undefined when the sync
 // changed nothing that the coach reads.
 const checkDelay = (before: Draft, after: Draft): number | undefined => {
   if (after.current !== before.current || after.generation !== before.generation) return CHECK_SOON
+  if (after.mode !== before.mode) return CHECK_SOON
+  if (before.question !== null && after.question === null) return CHECK_SOON
   if (before.note !== null && after.note === null) return CHECK_AFTER_NOTE
   const was = before.sections[before.current]?.body
   const is = after.sections[after.current]?.body
-  return was !== is ? CHECK_AFTER_EDIT : undefined
+  if (was === is) return undefined
+  return after.mode === 'ask' ? CHECK_AFTER_ANSWER : CHECK_AFTER_EDIT
 }
 
 const cleanTrace = (entry: TraceEntry): TraceEntry => ({

@@ -1,8 +1,8 @@
 # Writing Coach
 
 Writing Coach is a Claude Code plugin. It opens a writing pane beside
-the chat. You write the doc in your own words. A coach caret in the
-accent color reads your draft when you stop typing and gives notes.
+the chat. The coach asks you questions, and you answer them in the doc
+in your own words. When you have a draft, the coach gives notes on it.
 Claude does not write the text.
 
 ## Install
@@ -34,16 +34,24 @@ keys with no click.
 
 The pane shows one section at a time. Each H2 heading starts a section.
 
-When you open a section and each time you stop typing, the coach sends
-the section to your session model. The model gives one note on the text
-and one question about what the reader must know next. The coach caret
-reads to the note. When there is no note, or after you handle the note,
-the pane shows the question. Answer it in your own words.
+The coach has two modes. It starts in the ask mode. When you open a
+section, and each time you stop after an answer, the coach sends the
+section to your session model. The model asks one question about the
+next fact that the reader needs. The question shows above the text.
+Write your answer in the text, then stop and wait for the next
+question. When the section has what its reader needs, the coach tells
+you so.
+
+Press `ctrl+r` to go to the revise mode. Each time you stop typing, the
+model gives one note on the text. The coach caret in the accent color
+reads to the note. A note can offer a fix, and only `ctrl+a` applies
+it. Press `ctrl+r` again to go back to questions.
 
 | Key | Action |
 | --- | --- |
+| `ctrl+r` | Change between questions and notes |
+| `ctrl+n` | Skip the question, or dismiss the note |
 | `ctrl+a` | Accept the fix that the note gives |
-| `ctrl+n` | Dismiss the note |
 | `ctrl+g` | Go to the line that the note opens for your answer |
 | `ctrl+u`, `ctrl+y` | Undo, redo |
 | `pageup`, `pagedown` | Go to the previous or next section |

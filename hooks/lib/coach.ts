@@ -11,10 +11,9 @@
 //          shows the note on the line below.
 //   offer  A stop whose note has a fix or a question. The accept key
 //          applies the fix. The go key opens a line for the answer.
-//   wait   It sits after the end of the text. A question, if there is
-//          one, shows there in gray until the next key.
+//   wait   It sits after the end of the text.
 
-import { sentenceAt, sentences, sentenceStart } from './text'
+import { findQuote, isQuoteAt, sentenceAt, sentences, sentenceStart } from './text'
 
 import type { Note } from '../../types'
 
@@ -41,7 +40,6 @@ export type Coach = {
   note: Note | null
   // The ids of notes that Ryan accepted or dismissed.
   done: string[]
-  isQuestionShown: boolean
 }
 
 // Starts the coach caret at the start of the text. After a pause, it reads
@@ -54,12 +52,12 @@ export const startCoach = (text: string, now: number, timing: Timing): Coach => 
   lastKey: now,
   note: null,
   done: [],
-  isQuestionShown: true,
 })
 
 // Takes a note from the props. A note that Ryan has handled, or one whose
-// span is not in the text, is ignored. A new note while the coach caret
-// waits or reads sends it to that note.
+// quote is not in the text, is ignored. The note goes to the match of its
+// quote nearest to its span. A new note while the coach caret waits or
+// reads sends it to that note.
 export const takeNote = (
   coach: Coach,
   note: Note | null | undefined,
@@ -71,32 +69,47 @@ export const takeNote = (
   }
   if (coach.done.includes(note.id)) return coach
   if (coach.note?.id === note.id) return coach
-  if (note.from < 0 || note.to > text.length || note.from >= note.to) {
-    return coach
-  }
-  const next = { ...coach, note }
+  const anchored = anchor(note, text)
+  if (anchored === null) return coach
+  const next = { ...coach, note: anchored }
   if (coach.mode === 'trail') return next
   return { ...next, mode: 'read', target: note.from, nextStep: now }
 }
 
+// Gives the note with its span on its quote in `text`, or null when the
+// quote is not there. A note with no quote takes the text of its span.
+const anchor = (note: Note, text: string): Note | null => {
+  if (note.quote === undefined) {
+    if (note.from < 0 || note.to > text.length || note.from >= note.to) return null
+    return { ...note, quote: text.slice(note.from, note.to) }
+  }
+  const from = findQuote(text, note.quote, note.from)
+  return from < 0 ? null : { ...note, from, to: from + note.quote.length }
+}
+
 // Keeps the coach caret and the note on the same characters after an edit
-// that replaced `from`..`to` with `length` characters. An edit inside the
-// note's span drops the note.
+// that replaced `from`..`to` with `length` characters to make `text`. An
+// edit that changes the note's quote, or adds letters to a word at its
+// ends, drops the note and marks it as handled, so that the props do not
+// give it again.
 export const shift = (
   coach: Coach,
   from: number,
   to: number,
   length: number,
+  text: string,
 ): Coach => {
   const delta = length - (to - from)
   const move = (at: number) => (at >= to ? at + delta : at > from ? from : at)
-  let note = coach.note
-  if (note !== null) {
-    if (from < note.to && to > note.from) note = null
-    else if (from === to && from > note.from && from < note.to) note = null
-    else note = { ...note, from: move(note.from), to: move(note.to) }
+  const moved = { ...coach, at: move(coach.at), target: move(coach.target) }
+  const note = coach.note
+  if (note === null) return moved
+  const start = move(note.from)
+  const quote = note.quote ?? ''
+  if (isQuoteAt(text, quote, start)) {
+    return { ...moved, note: { ...note, from: start, to: start + quote.length } }
   }
-  return { ...coach, at: move(coach.at), target: move(coach.target), note }
+  return { ...moved, note: null, done: [...coach.done, note.id].slice(-50) }
 }
 
 // Records a key. The first key after a pause puts the coach caret at the
@@ -113,28 +126,18 @@ export const onKey = (
     mode: 'trail',
     at: isHolding ? Math.min(coach.at, text.length) : sentenceStart(text, caret),
     lastKey: now,
-    isQuestionShown: false,
   }
 }
 
-// Marks the note as handled. The coach caret goes back to waiting and
-// shows the question, if there is one.
-export const finishNote = (coach: Coach, text: string, question: string | null): Coach => ({
+// Marks the note as handled. The coach caret goes back to waiting.
+export const finishNote = (coach: Coach, text: string): Coach => ({
   ...coach,
   mode: 'wait',
   at: text.length,
   done:
     coach.note === null ? coach.done : [...coach.done, coach.note.id].slice(-50),
   note: null,
-  isQuestionShown: question !== null,
 })
-
-// Takes a new question from the props. While the coach caret waits, a new
-// question shows at once.
-export const takeQuestion = (coach: Coach, question: string | null): Coach =>
-  question !== null && coach.mode === 'wait' && !coach.isQuestionShown
-    ? { ...coach, isQuestionShown: true }
-    : coach
 
 // Moves the coach caret on the frame clock. Gives the same object when
 // nothing changed, so the editor can skip a redraw.
@@ -166,7 +169,7 @@ export const tick = (
 const arrive = (coach: Coach, text: string): Coach => {
   const note = coach.note
   if (note === null) {
-    return { ...coach, mode: 'wait', at: text.length, isQuestionShown: true }
+    return { ...coach, mode: 'wait', at: text.length }
   }
   const mode = note.fix !== undefined || note.ask !== undefined ? 'offer' : 'stop'
   return { ...coach, mode, at: note.from }

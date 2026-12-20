@@ -1,6 +1,6 @@
 ---
 name: writing-coach
-description: Opens the Writing Coach pane, where the person writes a doc in their own words and a coach caret gives notes. Use it when the person says "writing coach", or asks to write a doc, a README, or a section themselves with the coach.
+description: Opens the Writing Coach pane, where the person answers the questions of a coach in their own words and then gets notes on the draft. Use it when the person says "writing coach", or asks to write a doc, a README, or a section themselves with the coach.
 ---
 
 # Writing Coach

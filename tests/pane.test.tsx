@@ -29,6 +29,7 @@ const draftOf = (body: string, note: Note | null = null): Draft => ({
   ack: 0,
   facts: '',
   sources: [],
+  mode: note === null ? 'ask' : 'revise',
   note,
   question: null,
   isFull: false,
@@ -39,7 +40,7 @@ type Hooks = Parameters<TestBody>[1]
 // Stands for the engine under the hooks module: a draft in `$.state`, and
 // the store, the files and the environment that a save reaches.
 const engine = (on: Hooks, draft: Draft) => {
-  on('state.get', () => ({ value: { value: { shape: 'draft-1', value: draft }, version: 1 } }))
+  on('state.get', () => ({ value: { value: { shape: 'draft-2', value: draft }, version: 1 } }))
   on('store.set', () => ({ value: undefined }))
   on('fs.write', () => ({ value: undefined }))
   on('env.get', () => ({ value: '/home/r' }))
@@ -268,16 +269,20 @@ describe('write_open', () => {
     expect(opens[1]).not.toHaveProperty('placement')
   })
 
-  test('the coach asks the session model and shows its note and question', async ($, on) => {
+  test('the coach asks questions first, and gives notes after the mode key', async ($, on) => {
     files(on)
     on('store.set', () => ({ value: undefined }))
     on('fs.write', () => ({ value: undefined }))
     const clock = mock.clock(on)
-    const asked: { model: string; prompt: string }[] = []
-    const answer = { note: { quote: 'short file', text: 'Say what the file is for.' }, question: 'Who reads this file?' }
+    const asked: { model: string; prompt: string; isAsk: boolean }[] = []
+    const questions = ['Who reads this file?', 'What does the reader do first?']
     on('session.model', () => ({ value: 'the-session-model' }))
     on('model.complete', (_, e) => {
-      asked.push({ model: e.model, prompt: e.prompt })
+      const isAsk = e.system?.includes('You interview them') ?? false
+      asked.push({ model: e.model, prompt: e.prompt, isAsk })
+      const answer = isAsk
+        ? { question: questions[asked.filter(one => one.isAsk).length - 1] ?? null }
+        : { note: { quote: 'short file', text: 'Say what the file is for.' } }
       const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
       return { value: { isAnswered: true as const, text: JSON.stringify(answer), usage } }
     })
@@ -287,17 +292,37 @@ describe('write_open', () => {
 
     await clock.advance(300)
     expect(asked).toHaveLength(1)
-    expect(asked[0]?.model).toBe('the-session-model')
+    expect(asked[0]).toMatchObject({ model: 'the-session-model', isAsk: true })
     expect(asked[0]?.prompt).toContain('A short file for the tests.')
 
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     await ui.resize({ columns: 60, rows: 10, in: 'editor' })
     for (let i = 0; i < 4; i++) await ui.advance(150)
+    expect(shown(await ui.drawn())).toContain('Who reads this file?')
+    expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('Who reads this file?')
+
+    // The dismiss key with no note skips the question.
+    // Runs the editor and the hooks module for a second.
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) {
+        await ui.advance(100)
+        await clock.advance(100)
+      }
+    }
+    await ui.key({ key: 'n', ctrl: true })
+    await settle()
+    expect(asked).toHaveLength(2)
+    expect(asked[1]?.prompt).toContain('Who reads this file?')
+    expect(shown(await ui.drawn())).toContain('What does the reader do first?')
+
+    // The mode key changes to notes.
+    await ui.key({ key: 'r', ctrl: true })
+    await settle()
+    expect(asked).toHaveLength(3)
+    expect(asked[2]?.isAsk).toBe(false)
+    expect(shown(await ui.drawn())).not.toContain('What does the reader do first?')
     expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Say what the file is for.')
     expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe('#SampleA')
-    await ui.key({ key: 'n', ctrl: true })
-    await ui.advance(150)
-    expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Who reads this file?')
     await ui.unmount()
   })
 

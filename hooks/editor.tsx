@@ -44,8 +44,6 @@ type Model = {
   undrawn: { entry: TraceEntry; at: number }[]
   rows: Row[]
   top: number
-  // The last question from the props.
-  question: string | null
 }
 
 type State = { m: Model; v: number }
@@ -78,7 +76,6 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     undrawn: [],
     rows: [],
     top: 0,
-    question: props.coach.question,
   }
   let version = 0
   const bump = () => surface.setState({ m, v: ++version })
@@ -103,10 +100,6 @@ const take = (m: Model, props: EditorProps) => {
     m.top = 0
   }
   m.coach = C.takeNote(m.coach, props.coach.note, m.buf.text, m.now)
-  if (props.coach.question !== m.question) {
-    m.question = props.coach.question
-    m.coach = C.takeQuestion(m.coach, props.coach.question)
-  }
 }
 
 // Gives each trace entry that waits for a draw the time from its key to
@@ -222,7 +215,7 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
 
 type Command = keyof EditorProps['keys']
 
-const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'next', 'previous']
+const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'next', 'previous', 'mode']
 
 const commandOf = (m: Model, e: ClientKeyEvent): Command | undefined =>
   COMMANDS.find(name => matches(m.props.keys[name], e))
@@ -239,17 +232,23 @@ const runCommand = (m: Model, command: Command): boolean => {
     case 'previous':
       queue(m, { type: 'section', way: command === 'next' ? 1 : -1 })
       return false
+    case 'mode':
+      queue(m, { type: 'mode' })
+      return false
     case 'dismiss': {
-      if (note === null || !isShown) return false
+      if (note === null || !isShown) {
+        queue(m, { type: 'skip' })
+        return false
+      }
       queue(m, { type: 'note', note: note.id, action: 'dismiss' })
-      m.coach = C.finishNote(m.coach, m.buf.text, m.question)
+      m.coach = C.finishNote(m.coach, m.buf.text)
       return true
     }
     case 'accept': {
       if (note === null || !isShown || note.fix === undefined) return false
       queue(m, { type: 'note', note: note.id, action: 'accept' })
       const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
-      m.coach = C.finishNote(m.coach, buf.text, m.question)
+      m.coach = C.finishNote(m.coach, buf.text)
       return edit(m, buf)
     }
     case 'go': {
@@ -258,7 +257,7 @@ const runCommand = (m: Model, command: Command): boolean => {
       const end = sentences(m.buf.text).find(s => s.end >= note.to)?.end ?? m.buf.text.length
       const moved = B.moveTo(m.buf, end, false)
       const buf = B.insert(moved, '\n\n', 't')
-      m.coach = C.finishNote(m.coach, buf.text, m.question)
+      m.coach = C.finishNote(m.coach, buf.text)
       return edit(m, buf)
     }
   }
@@ -323,7 +322,7 @@ const edit = (m: Model, buf: Buffer): boolean => {
   if (buf === m.buf) return false
   if (buf.text !== m.buf.text) {
     const { from, to, length } = diff(m.buf.text, buf.text)
-    m.coach = C.shift(m.coach, from, to, length)
+    m.coach = C.shift(m.coach, from, to, length, buf.text)
     m.isDirty = true
     m.lastEdit = m.now
   }
@@ -357,7 +356,6 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
     if (note.ask !== undefined) noteLines.push(note.ask)
     noteLines.push(hints(m))
   }
-  const question = coach.mode === 'wait' && coach.isQuestionShown ? m.props.coach.question : null
   m.rows = layout({
     text: buf.text,
     caret: buf.caret,
@@ -365,7 +363,6 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
     coachAt: coach.at,
     mark: isNoteShown && note !== null ? { from: note.from, to: note.to } : null,
     fix: isNoteShown && coach.mode === 'offer' && note?.fix !== undefined ? note.fix : null,
-    question,
     noteLines,
     paragraph: paragraphAt(buf.text, buf.caret),
     columns: surface.columns > 0 ? surface.columns : 60,

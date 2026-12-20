@@ -6,7 +6,7 @@ import * as C from '../hooks/lib/coach'
 import { GATE, judge, startGate } from '../hooks/lib/gate'
 import { draftName, isUnder, realPathOf, resolvePath } from '../hooks/lib/paths'
 import type { Look } from '../hooks/lib/paths'
-import { joinSections, sentences, splitSections } from '../hooks/lib/text'
+import { findQuote, joinSections, sentences, splitSections } from '../hooks/lib/text'
 
 describe('gate', () => {
   test('a key at typing speed passes', async () => {
@@ -118,6 +118,29 @@ describe('coach', () => {
     expect(coach.at).toBe(text.indexOf('Three'))
     expect(coach.mode).toBe('stop')
   })
+
+  test('a note is dropped when the text of its quote changes, and is not taken again', async () => {
+    const draft = 'The settings may still chang'
+    const from = draft.indexOf('may')
+    const note = { id: 'n1', from, to: draft.length, text: 'The last word is misspelled.', fix: 'may still change' }
+    let coach = C.takeNote(C.startCoach(draft, 0, C.TIMING), note, draft, 0)
+    expect(coach.note?.quote).toBe('may still chang')
+    const typed = `${draft}e.`
+    coach = C.shift(coach, draft.length, draft.length, 2, typed)
+    expect(coach.note).toBeNull()
+    coach = C.takeNote(coach, note, typed, 0)
+    expect(coach.note).toBeNull()
+  })
+
+  test('a note moves with its quote when text comes before it', async () => {
+    const draft = 'One is here. Two is here.'
+    const quote = 'Two is here'
+    const note = { id: 'n2', from: draft.indexOf(quote), to: draft.indexOf(quote) + quote.length, text: 'Say why.' }
+    let coach = C.takeNote(C.startCoach(draft, 0, C.TIMING), note, draft, 0)
+    const typed = `Zero. ${draft}`
+    coach = C.shift(coach, 0, 0, 6, typed)
+    expect(coach.note).toMatchObject({ from: typed.indexOf(quote), to: typed.indexOf(quote) + quote.length })
+  })
 })
 
 describe('text', () => {
@@ -130,6 +153,12 @@ describe('text', () => {
     const sections = splitSections(markdown)
     expect(sections.map(one => one.heading)).toEqual(['', 'Install', 'Use'])
     expect(joinSections(sections)).toBe(markdown)
+  })
+
+  test('a quote is found only where it starts and ends at a word edge', async () => {
+    expect(findQuote('may still change.', 'may still chang', 0)).toBe(-1)
+    expect(findQuote('it may still chang', 'may still chang', 0)).toBe(3)
+    expect(findQuote('one two. one two.', 'one two', 12)).toBe(9)
   })
 
   test('a file with no H2 is one section', async () => {
@@ -223,7 +252,20 @@ describe('the coach check', () => {
       reply({ note: { quote: 'Then', text: `Use: ${copied}.` }, question: `Is it ${copied}?` }),
       body,
     )
-    expect(result).toEqual({ note: null, question: null })
+    expect(result).toEqual({ note: null, question: null, isDone: false })
+  })
+
+  test('a note on a word that the text stops in is dropped', async () => {
+    const draft = 'The settings may still chang'
+    const typing = parseReply(reply({ note: { quote: 'may still chang', text: 'The last word is misspelled.' } }), draft)
+    expect(typing?.note).toBeNull()
+    const done = parseReply(reply({ note: { quote: 'may still', text: 'Say when.' } }), draft)
+    expect(done?.note).toMatchObject({ quote: 'may still', from: draft.indexOf('may') })
+  })
+
+  test('a null question tells that the section is done', async () => {
+    expect(parseReply(reply({ question: null }), body)).toMatchObject({ question: null, isDone: true })
+    expect(parseReply(reply({ question: 'Who reads it?' }), body)).toMatchObject({ isDone: false })
   })
 
   test('a note longer than 160 characters is dropped', async () => {

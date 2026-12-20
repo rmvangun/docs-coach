@@ -1,0 +1,347 @@
+// The hooks module of the plugin. It runs in the Claude Code session and
+// has the session's tools: its files, its working folders, and its model.
+// It does three jobs:
+//
+// 1. It serves the `write_open` tool, which opens the editor on a file.
+//    The tool refuses a path that is not in a working folder of the session.
+// 2. It answers the requests of the editor server. The server has no model
+//    and no access to the session, so each check that calls the model, and
+//    each save to the file, goes through this module.
+// 3. It keeps the spool: the folder of request and answer files that the
+//    module and the server share.
+
+import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
+
+import { isQuoted, parseBrief } from '../lib/brief'
+import { COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
+import { parseCoverReply } from '../lib/coverage'
+import { firstFree, isLocalPath, isUrl, type RawLink } from '../lib/links'
+import { noteProblem } from '../lib/notes'
+import { isUnder, realPathOf, resolvePath, type Look } from '../lib/paths'
+import { proseOf } from '../lib/text'
+import type { Answer, OpenRequest, Request } from '../lib/spool'
+
+type Dollar = EngineInterface
+
+const TOOL = 'mcp__writing-coach__write_open'
+const DOC_FILE = /\.(md|markdown|mdx|txt)$/i
+const TEXT_MAX = 2_000_000
+const FILES_MAX = 60
+const SOURCE_MAX = 400_000
+
+let stopLoop: (() => void) | undefined
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.tool.register({
+      name: 'write_open',
+      description: [
+        'Open the Writing Coach editor on a Markdown file that a person writes themselves.',
+        'Call it after you read the repository and built the brief: the topics that the doc',
+        'has to cover. Each topic has a title, a source file of the repository, and a level',
+        '("required" or "suggested"). It may have short facts from the source, a section',
+        'header (`heading`), a block of code that is a verbatim part of the source file',
+        '(`code`), and a question (`ask`). The path MUST be in a working folder of the session.',
+        'Returns a URL to open in the Browser pane. Do not write any text into the file.',
+      ].join(' '),
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'The Markdown file that the person writes.' },
+          brief: {
+            type: 'object',
+            properties: {
+              topics: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string', description: 'Optional. Lower case words joined with "-".' },
+                    title: { type: 'string' },
+                    source: { type: 'string', description: 'The repository file that holds the facts.' },
+                    level: { type: 'string', enum: ['required', 'suggested'] },
+                    facts: { type: 'array', items: { type: 'string' } },
+                    heading: { type: 'string', description: 'A section header such as "## Install".' },
+                    code: {
+                      type: 'object',
+                      properties: { lang: { type: 'string' }, text: { type: 'string' } },
+                      required: ['text'],
+                    },
+                    ask: { type: 'string', description: 'The question for the person.' },
+                  },
+                  required: ['title', 'source', 'level'],
+                },
+              },
+            },
+            required: ['topics'],
+          },
+        },
+        required: ['path', 'brief'],
+        additionalProperties: false,
+      },
+    })
+    const session: string = await $.session.id()
+    stopLoop?.()
+    stopLoop = startLoop($, `${$.plugin.root}/spool/${session}`)
+    return next(e)
+  })
+
+  on('tool.run', { tool: TOOL }, async ($, e): Promise<ToolCallResult> => {
+    const args = e as unknown as { path?: unknown; brief?: unknown }
+    const opened = await openDoc($, args.path, args.brief)
+    if ('error' in opened) return { deny: opened.error }
+    const session: string = await $.session.id()
+    const dir = `${$.plugin.root}/spool/${session}`
+    const key = Math.random().toString(16).slice(2, 10)
+    await $.fs.write(`${dir}/open-${key}.json`, JSON.stringify(opened.request))
+    for (let i = 0; i < 200; i++) {
+      await $.clock.sleep(50)
+      const file = `${dir}/url-${key}.json`
+      if (await $.fs.exists(file)) {
+        const answer = JSON.parse(await $.fs.read(file)) as { url?: string; error?: string }
+        await $.fs.remove(file)
+        if (answer.url === undefined) return { deny: answer.error ?? 'The editor server refused the doc.' }
+        return {
+          result: [
+            `Editor URL: ${answer.url}`,
+            'Open this URL in the Browser pane now. The person writes in the editor.',
+            'Do not write text into the file, and do not call this tool again for the same file',
+            'unless the brief changes.',
+          ].join('\n'),
+        }
+      }
+    }
+    return { deny: 'The editor server did not answer. Check that the plugin MCP server "editor" is connected.' }
+  })
+}
+
+const lookOf = ($: Dollar): Look => ({
+  stat: (path, options) => $.fs.stat(path, options),
+  exists: path => $.fs.exists(path),
+})
+
+const home = async ($: Dollar): Promise<string> => (await $.env.get('HOME')) ?? '~'
+
+const addedFolders = async ($: Dollar): Promise<string[]> => {
+  try {
+    const { value } = await $.state.get({ plugin: 'engine', key: 'rules' })
+    const rules = value as { directories?: { path: string }[] } | undefined
+    return (rules?.directories ?? []).map(one => one.path)
+  } catch {
+    return []
+  }
+}
+
+type Inside = { abs: string; real: string } | { error: string }
+
+// Checks that `path` is in a working folder of the session: the folder
+// that the session started in, its root, or a folder that the person
+// added. The check compares where the path and the folders land with each
+// symbolic link followed, so a link in a working folder cannot open a
+// file outside all of them.
+const inside = async ($: Dollar, path: string): Promise<Inside> => {
+  const cwd: string = await $.session.cwd()
+  const root: string = await $.session.root()
+  const userHome = await home($)
+  const abs = resolvePath(cwd, path, userHome)
+  const folders = [cwd, root, ...(await addedFolders($))]
+  const look = lookOf($)
+  const real = await realPathOf(look, abs)
+  const realFolders = await Promise.all(folders.map(one => realPathOf(look, resolvePath('/', one, userHome))))
+  const isIn = real !== undefined && realFolders.some(folder => folder !== undefined && isUnder(real, folder))
+  if (!isIn) return { error: `${path} is not under a working folder of this session (${folders.join(', ')}).` }
+  return { abs, real }
+}
+
+const openDoc = async (
+  $: Dollar,
+  path: unknown,
+  rawBrief: unknown,
+): Promise<{ request: OpenRequest } | { error: string }> => {
+  if (typeof path !== 'string' || path.trim() === '') return { error: '`path` must be a file path.' }
+  const place = await inside($, path)
+  if ('error' in place) return place
+  if (!DOC_FILE.test(place.abs) || !DOC_FILE.test(place.real)) {
+    return { error: `${path} is not a Markdown or text file.` }
+  }
+  const brief = parseBrief(rawBrief)
+  if (!brief.isValid) return { error: `The brief is not valid: ${brief.reason}` }
+  const cwd: string = await $.session.cwd()
+  const userHome = await home($)
+  for (const topic of brief.brief.topics) {
+    const source = await inside($, resolvePath(cwd, topic.source, userHome))
+    if ('error' in source) return { error: `Topic "${topic.title}": the source ${topic.source} is not in a working folder.` }
+    if (!(await $.fs.exists(source.real))) return { error: `Topic "${topic.title}": the source ${topic.source} does not exist.` }
+    if (topic.code !== undefined) {
+      const text: string = await $.fs.read(source.real)
+      if (text.length > SOURCE_MAX || !isQuoted(topic.code.text, text)) {
+        return { error: `Topic "${topic.title}": the code is not a verbatim part of ${topic.source}.` }
+      }
+    }
+  }
+  const exists = await $.fs.exists(place.real)
+  const text: string | null = exists ? await $.fs.read(place.real) : null
+  if (text !== null && text.length > TEXT_MAX) return { error: `${path} is too long for the editor.` }
+  return { request: { path, abs: place.real, brief: brief.brief, text } }
+}
+
+// The loop that answers the requests of the editor server. A model call
+// runs alone, one after the other, so that the session never has two of
+// them from this plugin at once. A save runs at once.
+const startLoop = ($: Dollar, dir: string): (() => void) => {
+  const seen = new Set<string>()
+  let chain: Promise<void> = Promise.resolve()
+  let isTicking = false
+  const handle = async (name: string): Promise<void> => {
+    const file = `${dir}/${name}`
+    let request: Request
+    try {
+      request = JSON.parse(await $.fs.read(file)) as Request
+      await $.fs.remove(file)
+    } catch {
+      return
+    }
+    const answer = await answerFor($, request).catch(
+      (error: unknown): Answer => ({
+        id: request.id,
+        ok: false,
+        error: error instanceof Error ? error.message : 'The check failed.',
+      }),
+    )
+    await $.fs.write(`${dir}/rep-${request.id}.json`, JSON.stringify(answer))
+  }
+  const tick = async () => {
+    if (isTicking) return
+    isTicking = true
+    try {
+      const entries = await $.fs.list(dir).catch(() => [])
+      for (const entry of entries) {
+        if (!/^req-[\w-]+\.json$/.test(entry.name) || seen.has(entry.name)) continue
+        seen.add(entry.name)
+        const isSave = entry.name.startsWith('req-save-')
+        const run = () => handle(entry.name).finally(() => seen.delete(entry.name))
+        if (isSave) void run()
+        else chain = chain.then(run)
+      }
+    } finally {
+      isTicking = false
+    }
+  }
+  const timer = $.clock.every(150, () => void tick())
+  return () => timer.cancel()
+}
+
+const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
+  const id = request.id
+  if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) throw new Error('The request has no valid id.')
+  if (request.kind === 'save') return save($, request)
+  if (request.kind === 'coverage') {
+    const brief = parseBrief(request.brief)
+    if (!brief.isValid || typeof request.text !== 'string') throw new Error('The request is not valid.')
+    const model: string = await $.session.model()
+    const reply = await $.model.complete({
+      model,
+      system: COVER_SYSTEM,
+      prompt: coverPrompt(brief.brief, proseOf(request.text)),
+      maxTokens: 1200,
+      effort: 'low',
+      timeoutMs: 40_000,
+    })
+    if (!reply.isAnswered) throw new Error('The model gave no answer.')
+    return { id, ok: true, kind: 'coverage', topics: parseCoverReply(reply.text) }
+  }
+  if (request.kind === 'review') return review($, request)
+  throw new Error('The request kind is not known.')
+}
+
+const save = async ($: Dollar, request: Extract<Request, { kind: 'save' }>): Promise<Answer> => {
+  if (typeof request.abs !== 'string' || typeof request.text !== 'string') throw new Error('The request is not valid.')
+  if (request.text.length > TEXT_MAX) throw new Error('The text is too long.')
+  const place = await inside($, request.abs)
+  if ('error' in place) throw new Error(place.error)
+  if (!DOC_FILE.test(place.abs) || !DOC_FILE.test(place.real)) throw new Error('The file is not a Markdown or text file.')
+  await $.fs.write(place.real, request.text)
+  return { id: request.id, ok: true, kind: 'save' }
+}
+
+const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>): Promise<Answer> => {
+  const brief = parseBrief(request.brief)
+  if (
+    !brief.isValid ||
+    typeof request.paragraph !== 'string' ||
+    typeof request.before !== 'string' ||
+    typeof request.abs !== 'string' ||
+    !Array.isArray(request.linked)
+  ) {
+    throw new Error('The request is not valid.')
+  }
+  const place = await inside($, request.abs)
+  if ('error' in place) throw new Error(place.error)
+  const folder = place.real.slice(0, place.real.lastIndexOf('/')) || '/'
+  const files = await folderFiles($, folder)
+  const model: string = await $.session.model()
+  const reply = await $.model.complete({
+    model,
+    system: REVIEW_SYSTEM,
+    prompt: reviewPrompt({
+      path: place.real.slice(folder.length + 1),
+      brief: brief.brief,
+      paragraph: request.paragraph,
+      before: request.before,
+      files,
+      linked: request.linked.filter((one): one is string => typeof one === 'string').slice(0, 40),
+    }),
+    maxTokens: 600,
+    effort: 'low',
+    timeoutMs: 40_000,
+  })
+  if (!reply.isAnswered) throw new Error('The model gave no answer.')
+  const parsed = parseReview(reply.text)
+  const note = parsed.note !== null && noteProblem(parsed.note, request.paragraph) === undefined ? parsed.note : null
+  const links: RawLink[] = []
+  for (const link of parsed.links) {
+    if (firstFree(request.paragraph, link.text) < 0 || request.linked.includes(link.text)) continue
+    if (await isReachable($, folder, link.url)) links.push(link)
+  }
+  return { id: request.id, ok: true, kind: 'review', note, links }
+}
+
+// True when a URL answers with a 2xx status, or a path names a file that
+// exists in the doc's folder.
+const isReachable = async ($: Dollar, folder: string, url: string): Promise<boolean> => {
+  if (isUrl(url)) {
+    try {
+      const reply = await $.http.fetch(url, { timeoutMs: 6000 })
+      return reply.ok
+    } catch {
+      return false
+    }
+  }
+  if (!isLocalPath(url)) return false
+  return $.fs.exists(`${folder}/${url}`).catch(() => false)
+}
+
+// Gives the names of the files in `folder` and one level below it, for the
+// model to link a file of the repository.
+const folderFiles = async ($: Dollar, folder: string): Promise<string[]> => {
+  const list = async (path: string) => {
+    try {
+      return (await $.fs.list(path)).filter(one => !one.name.startsWith('.'))
+    } catch {
+      return []
+    }
+  }
+  const found: string[] = []
+  for (const one of await list(folder)) {
+    if (one.kind !== 'dir') {
+      found.push(one.name)
+      continue
+    }
+    found.push(`${one.name}/`)
+    if (['node_modules', 'dist', 'build'].includes(one.name)) continue
+    for (const inner of await list(`${folder}/${one.name}`)) {
+      found.push(`${one.name}/${inner.name}${inner.kind === 'dir' ? '/' : ''}`)
+    }
+  }
+  return found.slice(0, FILES_MAX)
+}

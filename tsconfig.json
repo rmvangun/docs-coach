@@ -1,0 +1,9 @@
+{
+  "extends": "./.claude-plugin/types/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["claude-code", "claude-code-tools", "claude-code-mcp", "node"],
+    "typeRoots": ["./.claude-plugin/types", "./node_modules/@types"]
+  },
+  "include": [".claude-plugin/types", "hooks", "lib", "src", "tests", "editor-tests", "build.mjs"]
+}

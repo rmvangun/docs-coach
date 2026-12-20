@@ -1,0 +1,43 @@
+// The spool: the files that the hooks module and the editor server
+// exchange. The hooks module has no network, and the server has no model.
+// Each side writes a request file in `spool/<session id>/` and reads the
+// answer file of the other.
+
+import type { Brief } from './types'
+import type { RawLink } from './links'
+import type { RawNote } from './notes'
+
+// A request to open a doc. The hooks module writes it after it checked
+// the path and the brief.
+export type OpenRequest = {
+  // The path as the model gave it.
+  path: string
+  // The absolute path of the file, with symbolic links followed.
+  abs: string
+  brief: Brief
+  // The text of the file, or null when the file does not exist yet.
+  text: string | null
+}
+
+export type OpenAnswer = { url: string } | { error: string }
+
+export type Request =
+  | { id: string; kind: 'coverage'; brief: Brief; text: string }
+  | {
+      id: string
+      kind: 'review'
+      abs: string
+      brief: Brief
+      paragraph: string
+      before: string
+      linked: string[]
+    }
+  | { id: string; kind: 'save'; abs: string; text: string }
+
+export type Answer =
+  | { id: string; ok: false; error: string }
+  | { id: string; ok: true; kind: 'coverage'; topics: unknown[] }
+  | { id: string; ok: true; kind: 'review'; note: RawNote | null; links: RawLink[] }
+  | { id: string; ok: true; kind: 'save' }
+
+export const spoolDir = (root: string, session: string): string => `${root}/spool/${session}`

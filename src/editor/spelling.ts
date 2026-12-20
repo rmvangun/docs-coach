@@ -6,8 +6,9 @@
 // It is display only. A diagnostic holds a message and no action: it never
 // changes the draft, and the person fixes the word by typing.
 //
-// - The paragraph that holds the caret is not checked while the editor has
-//   focus. The check reads it when the person leaves the paragraph.
+// - A word that touches the caret is not checked while the editor has
+//   focus, so the underline does not flicker under the word that the person
+//   is typing. Other words stay underlined.
 // - Code (fences, indented blocks, inline code), URLs, HTML, and tokens that
 //   look like names (`camelCase`, `snake_case`, paths, `a.b`, digits) are not
 //   checked, nor are acronyms in capitals.
@@ -50,7 +51,7 @@ const SKIPPED = new Set([
   'Entity',
 ])
 
-const skippedSpans = (state: EditorState): Span[] => {
+export const skippedSpans = (state: EditorState): Span[] => {
   const spans: Span[] = []
   const tree = ensureSyntaxTree(state, state.doc.length, 200)
   tree?.iterate({
@@ -63,17 +64,10 @@ const skippedSpans = (state: EditorState): Span[] => {
   return spans
 }
 
-// Gives the paragraph around `pos`: the run of lines that are not blank.
-// A blank line has an empty range.
-export const paragraphAt = (state: EditorState, pos: number): Span => {
-  const doc = state.doc
-  const line = doc.lineAt(pos)
-  if (line.text.trim() === '') return { from: pos, to: pos }
-  let first = line.number
-  let last = line.number
-  while (first > 1 && doc.line(first - 1).text.trim() !== '') first--
-  while (last < doc.lines && doc.line(last + 1).text.trim() !== '') last++
-  return { from: doc.line(first).from, to: doc.line(last).to }
+// The range of the caret, to leave out the word that touches it.
+export const caretSpan = (state: EditorState): Span => {
+  const head = state.selection.main.head
+  return { from: head, to: head }
 }
 
 // ---- the words -----------------------------------------------------------
@@ -194,18 +188,11 @@ export const spelling = linter(
   async (view: EditorView): Promise<Diagnostic[]> => {
     const ready = await checkerOf()
     const state = view.state
-    const skip = view.hasFocus ? paragraphAt(state, state.selection.main.head) : undefined
+    const skip = view.hasFocus ? caretSpan(state) : undefined
     return diagnosticsFor(state, ready, { ...(skip === undefined ? {} : { skip }), known: knownOf(state.field(modelField).brief) })
   },
   {
     delay: 500,
-    needsRefresh: update => {
-      if (update.docChanged || update.focusChanged) return true
-      if (update.startState.field(modelField) !== update.state.field(modelField)) return true
-      if (!update.selectionSet) return false
-      const before = paragraphAt(update.startState, update.startState.selection.main.head)
-      const after = paragraphAt(update.state, update.state.selection.main.head)
-      return before.from !== after.from || before.to !== after.to
-    },
+    needsRefresh: update => update.docChanged || update.focusChanged || update.selectionSet || update.startState.field(modelField) !== update.state.field(modelField),
   },
 )

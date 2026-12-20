@@ -10,6 +10,7 @@ import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { codeColors, markdownLanguage } from './languages'
 import { preview, setTheme } from './preview'
+import { grammar } from './grammar'
 import { spelling } from './spelling'
 import { applyReview, type ReviewReply } from './review'
 import {
@@ -311,6 +312,7 @@ const start = async (): Promise<void> => {
         syntaxHighlighting(codeColors),
         preview,
         spelling,
+        grammar,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([

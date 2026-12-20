@@ -500,9 +500,19 @@ var handle = async (req, res) => {
     res.writeHead(200, {
       ...headers,
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"
+      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'"
     });
     return void res.end(fs2.readFileSync(path2.join(HERE, "editor.html")));
+  }
+  if (url.pathname === "/harper.wasm" && req.method === "GET") {
+    let file;
+    try {
+      file = fs2.readFileSync(path2.join(HERE, "harper.wasm.br"));
+    } catch {
+      return deny(404, "The grammar file is missing.");
+    }
+    res.writeHead(200, { ...headers, "content-type": "application/wasm", "content-encoding": "br", "content-length": file.length });
+    return void res.end(file);
   }
   const doc = docs.get(url.searchParams.get("d") ?? "");
   if (doc === void 0) return deny(404, "This document is not open.");

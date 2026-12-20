@@ -312,9 +312,22 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     res.writeHead(200, {
       ...headers,
       'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
+      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'",
     })
     return void res.end(fs.readFileSync(path.join(HERE, 'editor.html')))
+  }
+
+  // The grammar check loads Harper as WebAssembly. The file is stored
+  // compressed with Brotli, and the browser expands it.
+  if (url.pathname === '/harper.wasm' && req.method === 'GET') {
+    let file: Buffer
+    try {
+      file = fs.readFileSync(path.join(HERE, 'harper.wasm.br'))
+    } catch {
+      return deny(404, 'The grammar file is missing.')
+    }
+    res.writeHead(200, { ...headers, 'content-type': 'application/wasm', 'content-encoding': 'br', 'content-length': file.length })
+    return void res.end(file)
   }
 
   const doc = docs.get(url.searchParams.get('d') ?? '')

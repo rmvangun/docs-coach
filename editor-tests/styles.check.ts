@@ -31,7 +31,7 @@ const contrast = (a: string, b: string): number => {
 for (const [name, colors] of [['light', light], ['dark', dark]] as const) {
   describe(`the ${name} palette`, () => {
     test('has the colors that the checks read', () => {
-      for (const key of ['bg', 'text', 'select', 'spell']) assert.ok(colors[key] !== undefined, `--${key} is missing`)
+      for (const key of ['bg', 'text', 'select', 'spell', 'grammar']) assert.ok(colors[key] !== undefined, `--${key} is missing`)
     })
 
     test('shows the selection against the page', () => {
@@ -44,6 +44,14 @@ for (const [name, colors] of [['light', light], ['dark', dark]] as const) {
 
     test('shows the spelling underline against the page', () => {
       assert.ok(contrast(colors.spell as string, colors.bg as string) >= 4.5)
+    })
+
+    test('shows the grammar underline against the page', () => {
+      assert.ok(contrast(colors.grammar as string, colors.bg as string) >= 4.5)
+    })
+
+    test('tells the two underlines apart', () => {
+      assert.notEqual(colors.grammar, colors.spell)
     })
   })
 }

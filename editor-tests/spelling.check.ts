@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import { EditorState } from '@codemirror/state'
 
 import { markdownLanguage } from '../src/editor/languages'
-import { briefWords, diagnosticsFor, findMisspellings, makeChecker, paragraphAt } from '../src/editor/spelling'
+import { briefWords, diagnosticsFor, findMisspellings, caretSpan, makeChecker } from '../src/editor/spelling'
 import type { Brief } from '../lib/types'
 
 const checker = makeChecker()
@@ -60,24 +60,20 @@ describe('the spelling check leaves out what is not prose', () => {
   })
 })
 
-describe('the paragraph of the caret', () => {
-  const doc = 'First paragraph has a wrnog word.\nIt goes on.\n\nSecond has a bda one.\n'
+describe('the word at the caret', () => {
+  const doc = 'First has a wrnog word.\n\nSecond has a bda one.\n'
 
-  test('paragraphAt gives the run of lines around the position', () => {
+  test('the check leaves out the word that touches the caret and keeps the others', () => {
     const state = make(doc)
-    assert.deepEqual(paragraphAt(state, 5), { from: 0, to: 'First paragraph has a wrnog word.\nIt goes on.'.length })
+    const end = doc.indexOf('wrnog') + 5
+    assert.deepEqual(words(doc, { skip: caretSpan(state) }), ['wrnog', 'bda'])
+    assert.deepEqual(words(doc, { skip: { from: end, to: end } }), ['bda'])
+    assert.deepEqual(words(doc, { skip: { from: end - 2, to: end - 2 } }), ['bda'])
   })
 
-  test('a blank line is an empty paragraph', () => {
-    const state = make(doc)
-    const at = doc.indexOf('\n\n') + 1
-    assert.deepEqual(paragraphAt(state, at), { from: at, to: at })
-  })
-
-  test('the check skips the paragraph of the caret and reads the others', () => {
-    const state = make(doc)
-    assert.deepEqual(words(doc, { skip: paragraphAt(state, 5) }), ['bda'])
-    assert.deepEqual(words(doc, { skip: paragraphAt(state, doc.indexOf('Second')) }), ['wrnog'])
+  test('a caret in another line leaves every word underlined', () => {
+    const at = doc.indexOf('Second')
+    assert.deepEqual(words(doc, { skip: { from: at, to: at } }), ['wrnog', 'bda'])
   })
 })
 

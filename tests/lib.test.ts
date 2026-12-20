@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { codeBlock, insertionFor, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
+import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
 import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
 import { firstFree, isLinkMarkupOnly, isLinkable, linkEdits, readLinks } from '../lib/links'
@@ -556,6 +556,19 @@ describe('diagram scaffold', () => {
     const info = (insert: string) => ({ before: 'Text', event: 'input.scaffold', mark: 'scaffold' as const, edits: [{ from: 4, to: 4, insert }] })
     expect(classifyEdit(info(offered), offered).isAllowed).toBe(true)
     expect(classifyEdit(info(offered.replace('A --> B', 'A --> C')), offered).isAllowed).toBe(false)
+  })
+
+  test('reads the labels of a flow diagram and a sequence diagram', async () => {
+    expect(diagramLabels('flowchart TD\n  A[Editor] -->|spool| B("Hooks module")\n  B --> C{Model}')).toEqual(['Editor', 'spool', 'Hooks module', 'Model'])
+    expect(diagramLabels('sequenceDiagram\n  participant E as Editor\n  E->>Hooks: Check draft')).toEqual(['Editor', 'Check draft'])
+    expect(diagramLabels(DIAGRAM)).toEqual([])
+  })
+
+  test('a diagram is drawn from a source that holds each label', async () => {
+    const source = 'The Editor writes to the spool.\nThe Hooks module reads it.'
+    expect(isDrawnFrom('flowchart TD\n  A[editor] -->|spool| B[Hooks module]', source)).toBe(true)
+    expect(isDrawnFrom('flowchart TD\n  A[Editor] --> B[Database]', source)).toBe(false)
+    expect(isDrawnFrom(DIAGRAM, source)).toBe(true)
   })
 
   test('an accepted diagram gives way to a mark and a typed one stays', async () => {

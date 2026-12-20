@@ -64,8 +64,8 @@ file. The editor reads the `##` to `####` headers of the example, in order.
 The topics follow that order, the questions come in that order, and each
 topic header MUST be one of the headers of the example. A topic MAY carry a
 Mermaid diagram only when the example has a diagram in that section. Claude
-writes the diagram from the repository, and the editor offers it like any
-other block.
+draws the diagram from the repository: each label MUST be words of the
+source file of the topic. The editor offers it like any other block.
 
 ### Links
 

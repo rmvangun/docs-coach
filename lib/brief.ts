@@ -162,6 +162,32 @@ const squash = (text: string): string => text.replace(/\r\n/g, '\n')
 export const isQuoted = (code: string, source: string): boolean =>
   code.trim() !== '' && squash(source).includes(squash(code))
 
+// The words that a diagram shows: node and edge labels, quoted text, the
+// names of the actors of a sequence diagram, and the text of its messages.
+// An id with no label, such as `A` in `A --> B`, shows no word.
+export const diagramLabels = (text: string): string[] => {
+  const labels: string[] = []
+  const add = (raw: string | undefined): void => {
+    const label = raw?.replace(/<br\s*\/?>/gi, ' ').replace(/[\s"'`]+/g, ' ').trim()
+    if (label !== undefined && label !== '') labels.push(label)
+  }
+  for (const line of text.split('\n')) {
+    if (line.trim().startsWith('%%')) continue
+    for (const found of line.matchAll(/"([^"]*)"|\[+([^\]]*)\]+|\(+([^)]*)\)+|\{+([^}]*)\}+|\|([^|]*)\|/g)) add(found[1] ?? found[2] ?? found[3] ?? found[4] ?? found[5])
+    const actor = /^\s*(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+))?$/.exec(line)
+    if (actor !== null) add(actor[2] ?? actor[1])
+    const message = /^\s*\S+\s*(?:-->>|->>|--x|-x|--\)|-\)|-->|->)\s*[+-]?\S+\s*:\s*(.+)$/.exec(line)
+    if (message !== null) add(message[1])
+  }
+  return labels
+}
+
+// True when each label of the diagram is a part of `source`, in any case.
+export const isDrawnFrom = (diagram: string, source: string): boolean => {
+  const base = squash(source).toLowerCase().replace(/\s+/g, ' ')
+  return diagramLabels(diagram).every(label => base.includes(label.toLowerCase()))
+}
+
 export const codeBlock = (code: Code): string => `\`\`\`${code.lang}\n${code.text}\n\`\`\``
 
 export const mermaidBlock = (text: string): string => `\`\`\`mermaid\n${text}\n\`\`\``

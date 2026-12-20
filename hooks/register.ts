@@ -12,7 +12,7 @@
 
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
-import { isQuoted, parseBrief } from '../lib/brief'
+import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
 import { readTemplate } from '../lib/template'
 import { COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
@@ -198,10 +198,14 @@ const openDoc = async (
     const source = await inside($, resolvePath(cwd, topic.source, userHome))
     if ('error' in source) return { error: `Topic "${topic.title}": the source ${topic.source} is not in a working folder.` }
     if (!(await $.fs.exists(source.real))) return { error: `Topic "${topic.title}": the source ${topic.source} does not exist.` }
-    if (topic.code !== undefined) {
+    if (topic.code !== undefined || topic.mermaid !== undefined) {
       const text: string = await $.fs.read(source.real)
-      if (text.length > SOURCE_MAX || !isQuoted(topic.code.text, text)) {
+      if (text.length > SOURCE_MAX) return { error: `Topic "${topic.title}": the source ${topic.source} is too long.` }
+      if (topic.code !== undefined && !isQuoted(topic.code.text, text)) {
         return { error: `Topic "${topic.title}": the code is not a verbatim part of ${topic.source}.` }
+      }
+      if (topic.mermaid !== undefined && !isDrawnFrom(topic.mermaid, text)) {
+        return { error: `Topic "${topic.title}": a label of the diagram is not a part of ${topic.source}.` }
       }
     }
   }

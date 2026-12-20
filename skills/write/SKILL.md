@@ -22,8 +22,9 @@ or edit the draft.
    - `mermaid`: the source of a Mermaid diagram, without the code fence,
      such as `flowchart TD`. Add one only when the document needs a
      diagram (a flow, a sequence, a set of parts) and the template, if
-     there is one, has a diagram in that section. Draw only what the
-     repository files show.
+     there is one, has a diagram in that section. Each label MUST be
+     words of the `source` file. The tool refuses a diagram with another
+     label.
    - `code`: a block that you copy word for word from the source file, with
      its `lang`. The tool refuses code that is not in the file.
    - `ask`: the question to put to the person, in plain words.

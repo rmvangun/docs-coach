@@ -15,8 +15,10 @@ import { matches } from './lib/protocol'
 import type { EditorEvent, EditorProps, TraceEntry } from './lib/protocol'
 import { paragraphAt, sentences } from './lib/text'
 
-// The frame clock step. The editor counts time in these steps, so that a
-// test that moves the frame clock moves the editor's time.
+// The frame clock step. Each tick moves the editor's time on by this
+// step, so that a test that moves the frame clock moves the editor's time.
+// A live frame clock can fire less often than asked, so the real clock
+// sets the time when it is ahead (see `catchUp`).
 const TICK = 10
 const SAVE_AFTER = 500
 const POST_EVERY = 50
@@ -29,6 +31,8 @@ type Model = {
   gate: GateState
   coach: Coach
   now: number
+  // The real clock at the start, or undefined where there is no real clock.
+  startedAt: number | undefined
   lastKey: number
   lastEdit: number
   lastPost: number
@@ -61,6 +65,7 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     gate: startGate(),
     coach: C.startCoach(props.doc, 0, C.TIMING),
     now: 0,
+    startedAt: clock(),
     lastKey: -Infinity,
     lastEdit: 0,
     lastPost: -Infinity,
@@ -111,9 +116,17 @@ const drawn = (m: Model) => {
 const clock = (): number | undefined =>
   typeof performance === 'undefined' ? undefined : performance.now()
 
+// Sets the editor's time to the real clock when the real clock is ahead.
+const catchUp = (m: Model) => {
+  const now = clock()
+  if (now === undefined || m.startedAt === undefined) return
+  m.now = Math.max(m.now, now - m.startedAt)
+}
+
 // Moves time on. Gives true when the drawing changed.
 const tick = (m: Model, surface: ClientSurface<State>): boolean => {
   m.now += TICK
+  catchUp(m)
   const before = m.coach
   m.coach = C.tick(m.coach, m.buf.text, m.now, C.TIMING, surface.isMotionReduced)
   const isSaveDue = m.isDirty && m.now - m.lastEdit >= SAVE_AFTER
@@ -140,6 +153,7 @@ const isWaiting = (m: Model, entry: TraceEntry): boolean =>
 // Handles one key and records it in the trace. Gives true when the
 // drawing changed.
 const key = (m: Model, e: ClientKeyEvent): boolean => {
+  catchUp(m)
   const entry = traceEntry(m, e)
   const isChanged = handle(m, e, entry)
   const at = clock()
@@ -160,7 +174,7 @@ const traceEntry = (m: Model, e: ClientKeyEvent): TraceEntry => {
     mods: [e.ctrl ? 'ctrl' : '', e.meta ? 'meta' : '', e.shift ? 'shift' : '']
       .filter(Boolean)
       .join('+'),
-    gap: Number.isFinite(gap) ? gap : -1,
+    gap: Number.isFinite(gap) ? Math.round(gap) : -1,
     verdict: 'ignored',
   }
   return entry

@@ -222,3 +222,39 @@ describe('write_open', () => {
     expect(called).toMatchObject({ result: { isNew: true, sections: ['(no heading)'] } })
   })
 })
+
+describe('the pane on the terminal', () => {
+  const CLICK = 'Click the text to write in it.'
+  const LAYOUT = 'The editor needs the fullscreen layout.'
+
+  test('asks for a click in a docked pane of the fullscreen layout', async ($, on) => {
+    engine(on, draftOf('One is here.'))
+    const viewport = { columns: 150, rows: 45, isFullscreen: true }
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', viewport })
+    const tree = shown(await ui.drawn())
+    expect(tree).toContain(CLICK)
+    expect(tree).not.toContain(LAYOUT)
+    await ui.unmount()
+  })
+
+  test('does not ask for a click in a pane seated full', async ($, on) => {
+    engine(on, draftOf('One is here.'))
+    const viewport = { columns: 150, rows: 45, isFullscreen: true }
+    const props = { ...PANE.props, placement: 'full' as const }
+    const ui = await $.ui.mount({ ...PANE, props, surface: 'terminal', viewport })
+    expect(shown(await ui.drawn())).not.toContain(CLICK)
+    await ui.unmount()
+  })
+
+  test('on the main screen shows the text and asks for the fullscreen layout', async ($, on) => {
+    engine(on, draftOf('One is here.'))
+    const viewport = { columns: 150, rows: 45, isFullscreen: false }
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', viewport })
+    const tree = shown(await ui.drawn())
+    expect(tree).toContain('One is here.')
+    expect(tree).toContain(LAYOUT)
+    expect(tree).toContain('CLAUDE_CODE_NO_FLICKER=1')
+    expect(tree).not.toContain(CLICK)
+    await ui.unmount()
+  })
+})

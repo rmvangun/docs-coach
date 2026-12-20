@@ -166,12 +166,18 @@ export const register: Register = on => {
       trace: isTracing,
     }
     const Client = 'Client' in elements ? elements.Client : undefined
+    // On the terminal a click gives the editor the keys, but only the
+    // fullscreen layout sends clicks. A pane seated full has the keys.
+    const isTerminal = e.surface === 'terminal'
+    const isMainScreen = isTerminal && e.viewport?.isFullscreen === false
+    const isClickNeeded = isTerminal && !isMainScreen && e.props.placement !== 'full'
     return (
       <Box flexDirection="column" flexGrow={1}>
         <Box>
           <Text>
             <Text dimColor>{name}</Text>
             {section.heading !== '' && <Text bold>{`  ${section.heading}`}</Text>}
+            {isClickNeeded && <Text dimColor>{'  Click the text to write in it.'}</Text>}
           </Text>
         </Box>
         {open.sections.length > 1 && (
@@ -186,7 +192,15 @@ export const register: Register = on => {
         <Box>
           <Text> </Text>
         </Box>
-        {Client !== undefined ? (
+        {isMainScreen ? (
+          <Box flexDirection="column">
+            <Text>{section.body}</Text>
+            <Text dimColor>
+              The editor needs the fullscreen layout. Start Claude Code with
+              CLAUDE_CODE_NO_FLICKER=1.
+            </Text>
+          </Box>
+        ) : Client !== undefined ? (
           <Client key="editor" module="./editor.tsx" props={props} flexGrow={1} autoFocus />
         ) : (
           <Box flexDirection="column">

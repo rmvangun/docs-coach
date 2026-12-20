@@ -1,0 +1,6 @@
+# The files that `npm run build` writes. GitHub collapses them in a diff,
+# and `git diff` does not print them. Review the source in `src/` instead.
+server/editor.html linguist-generated=true -diff
+server/server.mjs linguist-generated=true -diff
+server/mermaid.js linguist-generated=true -diff
+server/dictionary.js linguist-generated=true -diff

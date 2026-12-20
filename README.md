@@ -104,9 +104,12 @@ npm run check
 ```
 
 `npm run build` bundles `src/server/server.ts` into `server/server.mjs`
-and `src/editor/` into `server/editor.html`. Both files are in the
-repository, because a marketplace install has no build step. CI builds
-again and fails if the files differ.
+and `src/editor/` into `server/editor.html`. It also builds
+`server/mermaid.js` and `server/dictionary.js` from `src/chunks/`. The
+page loads those two files when it needs them: Mermaid when a diagram
+renders, and the word list after the first paint. The built files are in
+the repository, because a marketplace install has no build step. CI
+builds again and fails if the files differ.
 
 To try a change, start Claude Code with `claude --plugin-dir .`.
 

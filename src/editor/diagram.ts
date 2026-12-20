@@ -1,6 +1,9 @@
-// Renders a Mermaid block to SVG. The `mermaid` package loads on the first
-// render, so a draft with no Mermaid block never pays for it. Rendering
+// Renders a Mermaid block to SVG. The page loads `mermaid.js` from the
+// server on the first render, so a draft with no Mermaid block never pays
+// for it. Rendering
 // reads the source and returns text; it never touches the document.
+
+import { importAsset } from './chunks'
 
 export type Theme = 'light' | 'dark'
 
@@ -16,7 +19,7 @@ export type MermaidApi = {
   render(id: string, source: string): Promise<{ svg: string }>
 }
 
-export const loadMermaid = async (): Promise<MermaidApi> => (await import('mermaid')).default as unknown as MermaidApi
+export const loadMermaid = async (): Promise<MermaidApi> => ((await importAsset('mermaid.js')) as { default: MermaidApi }).default
 
 // Gives the one-line error to show under the source.
 export const shortError = (error: unknown): string => {
@@ -69,7 +72,7 @@ export const clearDiagramCache = (): void => {
   cache.clear()
 }
 
-// Renders `source`. `load` is for a test; the page uses the lazy import.
+// Renders `source`. `load` is for a test; the page loads the chunk.
 export const renderDiagram = (
   source: string,
   theme: Theme,

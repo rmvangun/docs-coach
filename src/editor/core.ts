@@ -21,11 +21,13 @@ import {
 } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 
+import { ghostDom, themeField } from './preview'
 import { linkEdits, type Edit } from '../../lib/links'
 import { addNote, dismissNote, stepNotes, type Delta } from '../../lib/notes'
 import { classifyEdit } from '../../lib/rules'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
+import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
 // ---- the marks of the plugin's own changes ------------------------------
@@ -108,21 +110,21 @@ class GhostWidget extends WidgetType {
   constructor(
     readonly text: string,
     readonly isSelected: boolean,
+    readonly theme: Theme,
   ) {
     super()
   }
 
   eq(other: GhostWidget): boolean {
-    return other.text === this.text && other.isSelected === this.isSelected
+    return other.text === this.text && other.isSelected === this.isSelected && other.theme === this.theme
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const box = document.createElement('div')
     box.className = this.isSelected ? 'ghost ghost-selected' : 'ghost'
     box.setAttribute('role', 'button')
     box.setAttribute('aria-label', 'Suggested block from the repository. Press Tab to add it.')
-    const code = document.createElement('pre')
-    code.textContent = this.text.replace(/^\n+/, '').replace(/\n$/, '')
+    const code = ghostDom(this.text, this.theme, () => view.requestMeasure())
     const hint = document.createElement('div')
     hint.className = 'ghost-hint'
     hint.textContent = this.isSelected ? 'Press Tab or click again to add this to your draft.' : 'From the repository. Click to select.'
@@ -144,7 +146,7 @@ export const ghostDecorations = StateField.define<DecorationSet>({
 const buildGhost = (state: EditorState): DecorationSet => {
   const ghost = ghostOf(state)
   if (ghost === undefined) return Decoration.none
-  const widget = new GhostWidget(ghost.text, state.field(ghostSelected))
+  const widget = new GhostWidget(ghost.text, state.field(ghostSelected), state.field(themeField, false) ?? 'light')
   return Decoration.set([Decoration.widget({ widget, block: true, side: 1 }).range(state.doc.length)])
 }
 

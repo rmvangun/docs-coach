@@ -44,6 +44,8 @@ type Model = {
   undrawn: { entry: TraceEntry; at: number }[]
   rows: Row[]
   top: number
+  // The last question from the props.
+  question: string | null
 }
 
 type State = { m: Model; v: number }
@@ -76,6 +78,7 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     undrawn: [],
     rows: [],
     top: 0,
+    question: props.coach.question,
   }
   let version = 0
   const bump = () => surface.setState({ m, v: ++version })
@@ -100,6 +103,10 @@ const take = (m: Model, props: EditorProps) => {
     m.top = 0
   }
   m.coach = C.takeNote(m.coach, props.coach.note, m.buf.text, m.now)
+  if (props.coach.question !== m.question) {
+    m.question = props.coach.question
+    m.coach = C.takeQuestion(m.coach, props.coach.question)
+  }
 }
 
 // Gives each trace entry that waits for a draw the time from its key to
@@ -235,14 +242,14 @@ const runCommand = (m: Model, command: Command): boolean => {
     case 'dismiss': {
       if (note === null || !isShown) return false
       queue(m, { type: 'note', note: note.id, action: 'dismiss' })
-      m.coach = C.finishNote(m.coach, m.buf.text)
+      m.coach = C.finishNote(m.coach, m.buf.text, m.question)
       return true
     }
     case 'accept': {
       if (note === null || !isShown || note.fix === undefined) return false
       queue(m, { type: 'note', note: note.id, action: 'accept' })
       const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
-      m.coach = C.finishNote(m.coach, buf.text)
+      m.coach = C.finishNote(m.coach, buf.text, m.question)
       return edit(m, buf)
     }
     case 'go': {
@@ -251,7 +258,7 @@ const runCommand = (m: Model, command: Command): boolean => {
       const end = sentences(m.buf.text).find(s => s.end >= note.to)?.end ?? m.buf.text.length
       const moved = B.moveTo(m.buf, end, false)
       const buf = B.insert(moved, '\n\n', 't')
-      m.coach = C.finishNote(m.coach, buf.text)
+      m.coach = C.finishNote(m.coach, buf.text, m.question)
       return edit(m, buf)
     }
   }
@@ -363,7 +370,7 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
     paragraph: paragraphAt(buf.text, buf.caret),
     columns: surface.columns > 0 ? surface.columns : 60,
   })
-  const height = surface.rows > 0 ? surface.rows : m.rows.length
+  const height = m.props.isWindowed && surface.rows > 0 ? surface.rows : m.rows.length
   const at = caretRow(m.rows, buf.caret)
   if (at < m.top) m.top = at
   if (at >= m.top + height) m.top = at - height + 1
@@ -373,11 +380,11 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
     <Box flexDirection="column" flexGrow={1}>
       {shown.map((row, i) => (
         <Box key={`row-${m.top + i}`}>
-          <Text wrap="clip">
+          <Text wrap="clip" mono>
             {row.cells.length === 0
               ? ' '
               : runs(row.cells).map(run => (
-                  <Text {...STYLES[run.style]}>{run.text}</Text>
+                  <Text mono {...STYLES[run.style]}>{run.text}</Text>
                 ))}
           </Text>
         </Box>

@@ -117,16 +117,24 @@ export const onKey = (
   }
 }
 
-// Marks the note as handled. The coach caret goes back to waiting.
-export const finishNote = (coach: Coach, text: string): Coach => ({
+// Marks the note as handled. The coach caret goes back to waiting and
+// shows the question, if there is one.
+export const finishNote = (coach: Coach, text: string, question: string | null): Coach => ({
   ...coach,
   mode: 'wait',
   at: text.length,
   done:
     coach.note === null ? coach.done : [...coach.done, coach.note.id].slice(-50),
   note: null,
-  isQuestionShown: false,
+  isQuestionShown: question !== null,
 })
+
+// Takes a new question from the props. While the coach caret waits, a new
+// question shows at once.
+export const takeQuestion = (coach: Coach, question: string | null): Coach =>
+  question !== null && coach.mode === 'wait' && !coach.isQuestionShown
+    ? { ...coach, isQuestionShown: true }
+    : coach
 
 // Moves the coach caret on the frame clock. Gives the same object when
 // nothing changed, so the editor can skip a redraw.

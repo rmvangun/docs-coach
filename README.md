@@ -34,6 +34,12 @@ keys with no click.
 
 The pane shows one section at a time. Each H2 heading starts a section.
 
+When you open a section and each time you stop typing, the coach sends
+the section to your session model. The model gives one note on the text
+and one question about what the reader must know next. The coach caret
+reads to the note. When there is no note, or after you handle the note,
+the pane shows the question. Answer it in your own words.
+
 | Key | Action |
 | --- | --- |
 | `ctrl+a` | Accept the fix that the note gives |

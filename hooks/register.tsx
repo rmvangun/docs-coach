@@ -3,9 +3,10 @@
 // `editor.tsx` on the drawing thread.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
+import type { EngineInterface, Register, Timer, ToolCallResult } from 'claude-code'
 
 import type { Draft, DraftSection } from '../types'
+import { SYSTEM, parseReply, prompt } from './lib/check'
 import { KEYS, isSyncMessage } from './lib/protocol'
 import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
 import { draftName, isUnder, realPathOf, resolvePath } from './lib/paths'
@@ -18,6 +19,13 @@ const TOOL = 'write_open'
 const TOOL_NAME = 'mcp__writing-coach__write_open'
 const DRAFTS = 'writing-coach/drafts'
 const TRACE_FILE = 'writing-coach/trace.json'
+
+// How long the hooks module waits before it runs the coach check. A new
+// section gets a question soon. After an edit, the check waits for the
+// person to stop: the editor sends the text 500 ms after the last key.
+const CHECK_SOON = 300
+const CHECK_AFTER_EDIT = 1500
+const CHECK_AFTER_NOTE = 800
 
 // Change the tag when the fields of Draft change: it declines what an
 // earlier version stored, which outlives a reload.
@@ -34,7 +42,6 @@ type Opened =
 export const register: Register = on => {
   let isTracing = false
   let trace: TraceEntry[] = []
-
   on('session.start', async ($, e, next) => {
     isTracing = (await $.env.get('WRITING_COACH_TRACE')) === '1'
     await $.command.register({
@@ -85,6 +92,7 @@ export const register: Register = on => {
     const opened = await openDraft($, { path, facts: '', sources: [] }, isFull)
     if (!opened.isOpened) return { text: opened.reason }
     await show($, opened.draft.isFull)
+    schedule($, CHECK_SOON)
     return { text: `Writing Coach: ${opened.draft.path}` }
   })
 
@@ -108,6 +116,7 @@ export const register: Register = on => {
     })
     if (!opened.isOpened) return { deny: opened.reason }
     const placed = await show($, opened.draft.isFull)
+    schedule($, CHECK_SOON)
     const headings = opened.draft.sections.map(one => one.heading || '(no heading)')
     return {
       result: {
@@ -128,14 +137,19 @@ export const register: Register = on => {
       trace = [...trace, ...message.trace.map(cleanTrace)].slice(-500)
       await $.fs.write(`${await home($)}/${TRACE_FILE}`, JSON.stringify(trace, null, 1))
     }
+    let before: Draft | null = null
     let saved: Draft | null = null
     await update($, draft, open => {
       if (open === null) return open
       const changed = takeSync(open, message)
+      before = open
       saved = changed
       return changed
     })
-    if (saved !== null) await saveDraft($, saved)
+    if (before === null || saved === null) return {}
+    await saveDraft($, saved)
+    const wait = checkDelay(before, saved)
+    if (wait !== undefined) schedule($, wait)
     return {}
   })
 
@@ -165,6 +179,7 @@ export const register: Register = on => {
       keys: KEYS,
       ack: open.ack,
       trace: isTracing,
+      isWindowed: e.surface === 'terminal',
     }
     const Client = 'Client' in elements ? elements.Client : undefined
     // On the terminal a click gives the editor the keys, but only the
@@ -191,6 +206,11 @@ export const register: Register = on => {
           </Box>
         )}
         <Box>
+          <Text dimColor>
+            {`Write in your own words. When you stop, the coach gives a note or asks a question.  ${KEYS.previous}/${KEYS.next} section  ${KEYS.undo} undo  ${KEYS.redo} redo`}
+          </Text>
+        </Box>
+        <Box>
           <Text> </Text>
         </Box>
         {isMainScreen ? (
@@ -215,6 +235,76 @@ export const register: Register = on => {
 }
 
 type Dollar = EngineInterface
+
+let timer: Timer | undefined
+let running: AbortController | undefined
+// The notes and questions that the coach gave, for each section, so that
+// it does not give the same one again.
+const given = new Map<string, { notes: string[]; questions: string[] }>()
+
+// Runs the coach check `ms` from now. A later call moves the check.
+function schedule($: Dollar, ms: number) {
+  timer?.cancel()
+  timer = $.clock.after(ms, () => {
+    timer = undefined
+    void check($).catch(error => $.ui.log(`writing-coach: the check failed: ${String(error)}`))
+  })
+}
+
+// Asks the session model for a note and a question on the current
+// section. The reply is used only when the section text did not change
+// while the model read it.
+const check = async ($: Dollar) => {
+  const open = await read($, draft)
+  if (open === null) return
+  const section = open.sections[open.current]
+  if (section === undefined) return
+  const key = `${open.abs}#${open.current}`
+  const seen = given.get(key) ?? { notes: [], questions: [] }
+  running?.abort()
+  const stop = new AbortController()
+  running = stop
+  const model: string = await $.session.model()
+  const reply = await $.model.complete(
+    {
+      model,
+      system: SYSTEM,
+      prompt: prompt({
+        path: open.path,
+        heading: section.heading,
+        headings: open.sections.map(one => one.heading),
+        facts: open.facts,
+        body: section.body,
+        notes: seen.notes,
+        questions: seen.questions,
+      }),
+      maxTokens: 600,
+      effort: 'low',
+      timeoutMs: 30000,
+    },
+    { signal: stop.signal },
+  )
+  if (running === stop) running = undefined
+  if (!reply.isAnswered) return
+  const result = parseReply(reply.text, section.body)
+  if (result === undefined) return
+  const note = result.note !== null && !seen.notes.includes(result.note.text) ? result.note : null
+  const question =
+    result.question !== null && !seen.questions.includes(result.question) ? result.question : null
+  if (note === null && question === null) return
+  let isApplied = false
+  await update($, draft, now => {
+    if (now === null || now.abs !== open.abs || now.generation !== open.generation) return now
+    if (now.current !== open.current || now.sections[now.current]?.body !== section.body) return now
+    isApplied = true
+    return { ...now, note: note ?? now.note, question: question ?? now.question }
+  })
+  if (!isApplied) return
+  given.set(key, {
+    notes: note === null ? seen.notes : [...seen.notes, note.text].slice(-20),
+    questions: question === null ? seen.questions : [...seen.questions, question].slice(-20),
+  })
+}
 
 const parseWriteArgs = (args: string): { path: string; isFull: boolean } => {
   const words = args.trim().split(/\s+/).filter(Boolean)
@@ -364,6 +454,16 @@ const takeSync = (open: Draft, message: SyncMessage): Draft => {
     }
   }
   return out
+}
+
+// Gives the wait before the next coach check, or undefined when the sync
+// changed nothing that the coach reads.
+const checkDelay = (before: Draft, after: Draft): number | undefined => {
+  if (after.current !== before.current || after.generation !== before.generation) return CHECK_SOON
+  if (before.note !== null && after.note === null) return CHECK_AFTER_NOTE
+  const was = before.sections[before.current]?.body
+  const is = after.sections[after.current]?.body
+  return was !== is ? CHECK_AFTER_EDIT : undefined
 }
 
 const cleanTrace = (entry: TraceEntry): TraceEntry => ({

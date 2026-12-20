@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import * as B from '../hooks/lib/buffer'
+import { NOTE_MAX, parseReply, prompt, quotesTooMuch } from '../hooks/lib/check'
 import * as C from '../hooks/lib/coach'
 import { GATE, judge, startGate } from '../hooks/lib/gate'
 import { draftName, isUnder, realPathOf, resolvePath } from '../hooks/lib/paths'
@@ -182,5 +183,77 @@ describe('paths', () => {
   test('a path that exists but does not resolve has no real path', async () => {
     expect(await realPathOf(look, '/work/held')).toBeUndefined()
     expect(await realPathOf(look, '/work/held/x.md')).toBeUndefined()
+  })
+})
+
+describe('the coach check', () => {
+  const body = 'Run the install script. Then the pane opens beside the chat window when you type.'
+  const reply = (value: unknown) => `Here is the result:\n${JSON.stringify(value)}`
+
+  test('a reply gives a note on the quoted words and a question', async () => {
+    const result = parseReply(
+      reply({ note: { quote: 'the install script', text: 'Name the script.' }, question: 'What does the reader do next?' }),
+      body,
+    )
+    expect(result?.question).toBe('What does the reader do next?')
+    expect(result?.note).toMatchObject({ from: body.indexOf('the install'), text: 'Name the script.' })
+    expect(result?.note?.to).toBe(body.indexOf('the install') + 'the install script'.length)
+  })
+
+  test('a reply that is not JSON gives nothing', async () => {
+    expect(parseReply('I think the section is fine.', body)).toBeUndefined()
+    expect(parseReply('{ not json }', body)).toBeUndefined()
+  })
+
+  test('a quote that is not in the text or has more than six words is dropped', async () => {
+    const absent = parseReply(reply({ note: { quote: 'no such words', text: 'x' }, question: null }), body)
+    expect(absent?.note).toBeNull()
+    const long = parseReply(
+      reply({ note: { quote: 'Then the pane opens beside the chat', text: 'Too long.' }, question: null }),
+      body,
+    )
+    expect(long?.note).toBeNull()
+  })
+
+  test('a note or a question that copies seven words of the text is dropped', async () => {
+    const copied = 'the pane opens beside the chat window'
+    expect(quotesTooMuch(`Write "${copied}" here.`, body)).toBe(true)
+    expect(quotesTooMuch('Say where the pane opens.', body)).toBe(false)
+    const result = parseReply(
+      reply({ note: { quote: 'Then', text: `Use: ${copied}.` }, question: `Is it ${copied}?` }),
+      body,
+    )
+    expect(result).toEqual({ note: null, question: null })
+  })
+
+  test('a note longer than 160 characters is dropped', async () => {
+    const result = parseReply(reply({ note: { quote: 'Then', text: 'x'.repeat(NOTE_MAX + 1) } }), body)
+    expect(result?.note).toBeNull()
+  })
+
+  test('a fix is kept only when it is about as short as the quote', async () => {
+    const short = parseReply(reply({ note: { quote: 'when you type', text: 'Be exact.', fix: 'as you type' } }), body)
+    expect(short?.note?.fix).toBe('as you type')
+    const long = parseReply(
+      reply({ note: { quote: 'when you type', text: 'Be exact.', fix: 'as soon as you type a key in it' } }),
+      body,
+    )
+    expect(long?.note).not.toBeNull()
+    expect(long?.note?.fix).toBeUndefined()
+  })
+
+  test('the prompt holds the section and the notes already given', async () => {
+    const text = prompt({
+      path: 'README.md',
+      heading: 'Use',
+      headings: ['', 'Use'],
+      facts: '',
+      body,
+      notes: ['Name the script.'],
+      questions: [],
+    })
+    expect(text).toContain('Section: Use')
+    expect(text).toContain('- Name the script.')
+    expect(text).toContain(body)
   })
 })

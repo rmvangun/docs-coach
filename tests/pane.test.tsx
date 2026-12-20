@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import type { Draft, Note } from '../types'
@@ -268,6 +268,39 @@ describe('write_open', () => {
     expect(opens[1]).not.toHaveProperty('placement')
   })
 
+  test('the coach asks the session model and shows its note and question', async ($, on) => {
+    files(on)
+    on('store.set', () => ({ value: undefined }))
+    on('fs.write', () => ({ value: undefined }))
+    const clock = mock.clock(on)
+    const asked: { model: string; prompt: string }[] = []
+    const answer = { note: { quote: 'short file', text: 'Say what the file is for.' }, question: 'Who reads this file?' }
+    on('session.model', () => ({ value: 'the-session-model' }))
+    on('model.complete', (_, e) => {
+      asked.push({ model: e.model, prompt: e.prompt })
+      const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+      return { value: { isAnswered: true as const, text: JSON.stringify(answer), usage } }
+    })
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: 'mcp__writing-coach__write_open', path: SAMPLE_PATH })
+    expect(asked).toEqual([])
+
+    await clock.advance(300)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.model).toBe('the-session-model')
+    expect(asked[0]?.prompt).toContain('A short file for the tests.')
+
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.resize({ columns: 60, rows: 10, in: 'editor' })
+    for (let i = 0; i < 4; i++) await ui.advance(150)
+    expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Say what the file is for.')
+    expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe('#SampleA')
+    await ui.key({ key: 'n', ctrl: true })
+    await ui.advance(150)
+    expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Who reads this file?')
+    await ui.unmount()
+  })
+
   test('opens a file that does not exist as one empty section', async ($, on) => {
     files(on)
     await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
@@ -276,6 +309,30 @@ describe('write_open', () => {
       path: 'docs/new.md',
     })
     expect(called).toMatchObject({ result: { isNew: true, sections: ['(no heading)'] } })
+  })
+})
+
+describe('the editor height', () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} is here.`)
+  const body = lines.join('\n')
+
+  test('on the desktop it draws every line and the pane scrolls', async ($, on) => {
+    engine(on, draftOf(body))
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.resize({ columns: 50, rows: 1, in: 'editor' })
+    const tree = shown(await ui.drawn({ in: 'editor' }))
+    expect(tree).toContain('Line 1 is here.')
+    expect(tree).toContain('Line 12 is here.')
+    await ui.unmount()
+  })
+
+  test('on the terminal it draws only the rows that fit', async ($, on) => {
+    engine(on, draftOf(body))
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.resize({ columns: 50, rows: 4, in: 'editor' })
+    const tree = shown(await ui.drawn({ in: 'editor' }))
+    expect(tree.includes('Line 1 is here.') && tree.includes('Line 12 is here.')).toBe(false)
+    await ui.unmount()
   })
 })
 

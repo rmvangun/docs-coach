@@ -41,6 +41,10 @@ export type EditorProps = {
   ack: number
   // When true, the editor sends a record of each key and draw time.
   trace: boolean
+  // When true, the editor draws only the rows that fit in its region and
+  // scrolls to keep the caret in view. The terminal sets it. On another
+  // surface the editor draws all rows and the pane scrolls.
+  isWindowed: boolean
 }
 
 export type EditorEvent =

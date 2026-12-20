@@ -38,7 +38,7 @@ export type Draft = {
   // gives none.
   facts: string
   sources: string[]
-  // The note that the coach caret reads to. Empty until the checks run.
+  // The note that the coach caret reads to. Null until the check gives one.
   note: Note | null
   // The gray question that shows after the end of the text.
   question: string | null

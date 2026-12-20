@@ -3,11 +3,13 @@ import { describe, test } from 'node:test'
 
 import { EditorState } from '@codemirror/state'
 
+import aff from '../node_modules/dictionary-en/index.aff'
+import dic from '../node_modules/dictionary-en/index.dic'
 import { markdownLanguage } from '../src/editor/languages'
 import { briefWords, diagnosticsFor, findMisspellings, caretSpan, makeChecker } from '../src/editor/spelling'
 import type { Brief } from '../lib/types'
 
-const checker = makeChecker()
+const checker = makeChecker(aff, dic)
 const make = (doc: string): EditorState => EditorState.create({ doc, extensions: [markdownLanguage()] })
 const words = (doc: string, options?: Parameters<typeof findMisspellings>[2]): string[] =>
   findMisspellings(make(doc), checker, options).map(one => one.word)

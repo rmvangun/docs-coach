@@ -25,6 +25,12 @@ const SESSION = (process.env.CLAUDE_CODE_SESSION_ID ?? 'nosession').replace(/[^\
 const DATA = process.env.CLAUDE_PLUGIN_DATA ?? path.join(os.homedir(), '.claude', 'plugins', 'data', 'writing-coach')
 const SPOOL = path.join(ROOT, 'spool', SESSION)
 
+// The files that the page loads on demand, by request path.
+const CHUNKS = new Map([
+  ['/mermaid.js', 'mermaid.js'],
+  ['/dictionary.js', 'dictionary.js'],
+])
+
 const BODY_MAX = 3_000_000
 const COVER_PAUSE_MS = 3000
 const COVER_GAP_MS = 8000
@@ -312,7 +318,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     res.writeHead(200, {
       ...headers,
       'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'",
+      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'",
     })
     return void res.end(fs.readFileSync(path.join(HERE, 'editor.html')))
   }
@@ -327,6 +333,20 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
       return deny(404, 'The grammar file is missing.')
     }
     res.writeHead(200, { ...headers, 'content-type': 'application/wasm', 'content-encoding': 'br', 'content-length': file.length })
+    return void res.end(file)
+  }
+
+  // The page loads these files with `import()`. The name comes from a fixed
+  // list, never from the request, so no path can leave the folder.
+  const chunk = req.method === 'GET' ? CHUNKS.get(url.pathname) : undefined
+  if (chunk !== undefined) {
+    let file: Buffer
+    try {
+      file = fs.readFileSync(path.join(HERE, chunk))
+    } catch {
+      return deny(404, 'The file is missing.')
+    }
+    res.writeHead(200, { ...headers, 'content-type': 'text/javascript; charset=utf-8', 'content-length': file.length })
     return void res.end(file)
   }
 

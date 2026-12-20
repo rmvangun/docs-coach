@@ -21,15 +21,20 @@ import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import nspell from 'nspell'
 
-import aff from '../../node_modules/dictionary-en/index.aff'
-import dic from '../../node_modules/dictionary-en/index.dic'
+import { importAsset } from './chunks'
 import { modelField } from './core'
 import type { Brief } from '../../lib/types'
 
 export type Checker = { correct: (word: string) => boolean; suggest: (word: string) => string[] }
 
-// Builds the checker from the English word list.
-export const makeChecker = (): Checker => nspell(aff, dic)
+// Builds the checker from the text of a Hunspell word list.
+export const makeChecker = (aff: string, dic: string): Checker => nspell(aff, dic)
+
+// Loads the English word list from the server and builds the checker.
+const loadChecker = async (): Promise<Checker> => {
+  const { aff, dic } = (await importAsset('dictionary.js')) as { aff: string; dic: string }
+  return makeChecker(aff, dic)
+}
 
 export type Span = { from: number; to: number }
 
@@ -166,11 +171,12 @@ export const diagnosticsFor = (
 
 // ---- the extension -------------------------------------------------------
 
-let checker: Promise<Checker> | undefined
+let checker: Promise<Checker | undefined> | undefined
 
-// Builds the checker on the first check, after the page has drawn.
-const checkerOf = (): Promise<Checker> => {
-  checker ??= new Promise(resolve => setTimeout(() => resolve(makeChecker()), 0))
+// Loads the word list on the first check, after the page has drawn. The
+// result is `undefined` when the load fails, and the check stays off.
+const checkerOf = (): Promise<Checker | undefined> => {
+  checker ??= new Promise<void>(resolve => setTimeout(resolve, 0)).then(loadChecker).catch(() => undefined)
   return checker
 }
 
@@ -187,6 +193,7 @@ const knownOf = (brief: Brief): Set<string> => {
 export const spelling = linter(
   async (view: EditorView): Promise<Diagnostic[]> => {
     const ready = await checkerOf()
+    if (ready === undefined) return []
     const state = view.state
     const skip = view.hasFocus ? caretSpan(state) : undefined
     return diagnosticsFor(state, ready, { ...(skip === undefined ? {} : { skip }), known: knownOf(state.field(modelField).brief) })

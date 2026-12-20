@@ -5,8 +5,8 @@
 // - A filter refuses each change that the person did not type, except the
 //   two that the plugin may make: the scaffold that the person accepted,
 //   and a link.
-// - The ghost block shows the section header and code that the repository
-//   holds. It is not in the text until the person accepts it.
+// - The ghost block shows the section header, the Mermaid diagram, and the
+//   code that the repository holds. It is not in the text until the person accepts it.
 // - The notes sit in the margin of the sentence they are about. An edit of
 //   that sentence removes the note.
 

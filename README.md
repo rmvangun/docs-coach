@@ -37,7 +37,9 @@ working folder of the session. The file may not exist yet.
   draft. A topic is open, partly covered, covered, or marked for a check
   when the text seems to contradict the facts in the repository. Press
   "Not needed" to skip a topic; it stays in the list as skipped. The draft
-  is complete when each required topic is covered or skipped.
+  is complete when each required topic is covered or skipped. When the
+  document follows a template, the column also lists the template sections
+  that the draft does not hold yet.
 - **Notes.** A note is 160 characters or fewer and quotes 6 or fewer
   words of your draft. It appears after you leave the paragraph, and it
   goes when you edit its sentence. A note offers a fix and never applies
@@ -46,11 +48,24 @@ working folder of the session. The file may not exist yet.
 
 ### Suggested blocks
 
-When the repository has a section header or a block of code for the topic
-of the current question, the editor shows it as a faded block at the end
-of the draft. The block is not in your file. Click it once to select it.
+When the repository has a section header, a Mermaid diagram, or a block of
+code for the topic of the current question, the editor shows it as a faded
+block at the end of the draft. The block is not in your file. Click it once to select it.
 Press Tab, or click again, to add it. One undo removes it. A topic that
-got only its header shows "Heading added", not "Covered".
+got only its header shows "Heading added", not "Covered". A diagram or
+a block that you type yourself counts as your text. A block that you add
+with the key does not.
+
+### Templates
+
+A document can follow a template: an example document in the repository,
+such as a blueprint doc. Claude names it in the brief with the path of the
+file. The editor reads the `##` to `####` headers of the example, in order.
+The topics follow that order, the questions come in that order, and each
+topic header MUST be one of the headers of the example. A topic MAY carry a
+Mermaid diagram only when the example has a diagram in that section. Claude
+draws the diagram from the repository: each label MUST be words of the
+source file of the topic. The editor offers it like any other block.
 
 ### Links
 
@@ -98,7 +113,7 @@ To try a change, start Claude Code with `claude --plugin-dir .`.
 | Path | Content |
 | --- | --- |
 | `hooks/register.ts` | The `write_open` tool, the model checks, and the save. |
-| `lib/` | Pure logic: brief, coverage, notes, edit rules, links, scaffold. |
+| `lib/` | Pure logic: brief, template, coverage, notes, edit rules, links, scaffold. |
 | `src/server/` | The editor server. |
 | `src/editor/` | The editor page and its rules. |
 | `skills/write/` | The `/write` skill. |

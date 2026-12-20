@@ -19,8 +19,10 @@
 ## Guardrails
 
 - The plugin MUST NOT write text into the draft, except on the accept key
-  and for a checked link. The accept key adds a section header or a block
-  of code that the repository holds, as one change that one undo removes.
+  and for a checked link. The accept key adds a section header, a block
+  of code, or a Mermaid diagram, as one change that one undo removes. The
+  code is a verbatim part of a repository file. Each label of the diagram
+  is a part of a repository file.
   A note can offer a fix and MUST NOT apply it.
 - The editor MAY turn the person's own words into a Markdown link with no
   key. The hooks module MUST check the link first: a URL must answer with

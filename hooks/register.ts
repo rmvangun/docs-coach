@@ -12,7 +12,8 @@
 
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
-import { isQuoted, parseBrief } from '../lib/brief'
+import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
+import { readTemplate } from '../lib/template'
 import { COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
 import { firstFree, isLocalPath, isUrl, type RawLink } from '../lib/links'
@@ -41,7 +42,10 @@ export const register: Register = on => {
         'has to cover. Each topic has a title, a source file of the repository, and a level',
         '("required" or "suggested"). It may have short facts from the source, a section',
         'header (`heading`), a block of code that is a verbatim part of the source file',
-        '(`code`), and a question (`ask`). The path MUST be in a working folder of the session.',
+        '(`code`), a Mermaid diagram (`mermaid`), and a question (`ask`). The brief may name a',
+        '`template`: a file of the repository, an example doc that the new doc follows. The topics',
+        'then follow the order of its sections, and a topic may have a `mermaid` diagram only in a',
+        'section where the template has one. The path MUST be in a working folder of the session.',
         'Returns a URL to open in the Browser pane. Do not write any text into the file.',
       ].join(' '),
       inputSchema: {
@@ -51,6 +55,12 @@ export const register: Register = on => {
           brief: {
             type: 'object',
             properties: {
+              template: {
+                type: 'object',
+                description: 'The example doc that the new doc follows. The `heading` of each topic is a section header of it.',
+                properties: { source: { type: 'string', description: 'A file of the repository.' } },
+                required: ['source'],
+              },
               topics: {
                 type: 'array',
                 items: {
@@ -66,6 +76,10 @@ export const register: Register = on => {
                       type: 'object',
                       properties: { lang: { type: 'string' }, text: { type: 'string' } },
                       required: ['text'],
+                    },
+                    mermaid: {
+                      type: 'string',
+                      description: 'Mermaid source without a fence, such as "flowchart TD". Only where the template has a diagram.',
                     },
                     ask: { type: 'string', description: 'The question for the person.' },
                   },
@@ -164,18 +178,34 @@ const openDoc = async (
   if (!DOC_FILE.test(place.abs) || !DOC_FILE.test(place.real)) {
     return { error: `${path} is not a Markdown or text file.` }
   }
-  const brief = parseBrief(rawBrief)
+  let brief = parseBrief(rawBrief)
   if (!brief.isValid) return { error: `The brief is not valid: ${brief.reason}` }
   const cwd: string = await $.session.cwd()
   const userHome = await home($)
+  if (brief.brief.template !== undefined) {
+    const { source } = brief.brief.template
+    const file = await inside($, resolvePath(cwd, source, userHome))
+    if ('error' in file) return { error: `The template ${source} is not in a working folder.` }
+    if (!(await $.fs.exists(file.real))) return { error: `The template ${source} does not exist.` }
+    const templateText: string = await $.fs.read(file.real)
+    if (templateText.length > SOURCE_MAX) return { error: `The template ${source} is too long.` }
+    const found = readTemplate(source, templateText)
+    if (found.headings.length === 0) return { error: `The template ${source} has no section headers.` }
+    brief = parseBrief({ topics: brief.brief.topics, template: found })
+    if (!brief.isValid) return { error: `The brief is not valid: ${brief.reason}` }
+  }
   for (const topic of brief.brief.topics) {
     const source = await inside($, resolvePath(cwd, topic.source, userHome))
     if ('error' in source) return { error: `Topic "${topic.title}": the source ${topic.source} is not in a working folder.` }
     if (!(await $.fs.exists(source.real))) return { error: `Topic "${topic.title}": the source ${topic.source} does not exist.` }
-    if (topic.code !== undefined) {
+    if (topic.code !== undefined || topic.mermaid !== undefined) {
       const text: string = await $.fs.read(source.real)
-      if (text.length > SOURCE_MAX || !isQuoted(topic.code.text, text)) {
+      if (text.length > SOURCE_MAX) return { error: `Topic "${topic.title}": the source ${topic.source} is too long.` }
+      if (topic.code !== undefined && !isQuoted(topic.code.text, text)) {
         return { error: `Topic "${topic.title}": the code is not a verbatim part of ${topic.source}.` }
+      }
+      if (topic.mermaid !== undefined && !isDrawnFrom(topic.mermaid, text)) {
+        return { error: `Topic "${topic.title}": a label of the diagram is not a part of ${topic.source}.` }
       }
     }
   }

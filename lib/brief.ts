@@ -2,12 +2,16 @@
 // repository and gives to the editor. This module checks its shape and
 // builds the text blocks that the editor offers.
 
-import type { Brief, Code, Level, Topic } from './types'
+import { MAX_TEMPLATE_HEADINGS } from './template'
+import type { Brief, Code, Level, Template, Topic } from './types'
 
 export const MAX_TOPICS = 12
 export const MAX_FACTS = 6
 export const MAX_CODE_LINES = 40
 export const MAX_CODE_CHARS = 2000
+
+// The first word of a Mermaid diagram.
+const DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|sankey-beta|xychart-beta|block-beta|architecture-beta)\b/
 
 const HEADING = /^#{1,4} \S.{0,78}$/
 const LANG = /^[a-z0-9+#-]{0,20}$/i
@@ -32,13 +36,19 @@ export const slug = (title: string): string =>
 // an `id` gets one from its title.
 export const parseBrief = (input: unknown): BriefResult => {
   if (!isRecord(input) || !Array.isArray(input.topics)) return bad('`brief.topics` must be a list.')
+  let template: Template | undefined
+  if (input.template !== undefined) {
+    const checked = parseTemplate(input.template)
+    if (typeof checked === 'string') return bad(checked)
+    template = checked
+  }
   if (input.topics.length === 0) return bad('`brief.topics` is empty.')
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`)
   const topics: Topic[] = []
   for (const [index, raw] of input.topics.entries()) {
     const at = `topic ${index + 1}`
     if (!isRecord(raw)) return bad(`${at} is not an object.`)
-    const { title, source, level, facts, heading, code, ask } = raw
+    const { title, source, level, facts, heading, code, mermaid, ask } = raw
     if (typeof title !== 'string' || title.trim() === '' || title.length > 80) {
       return bad(`${at}: \`title\` must be 1 to 80 characters.`)
     }
@@ -62,12 +72,25 @@ export const parseBrief = (input: unknown): BriefResult => {
       if (typeof heading !== 'string' || !HEADING.test(heading)) {
         return bad(`${at}: \`heading\` must be one line such as "## Install" (levels 1 to 4).`)
       }
+      if (template !== undefined && template.headings.length > 0 && !template.headings.includes(heading)) {
+        return bad(`${at}: \`heading\` "${heading}" is not a section of the template ${template.source}.`)
+      }
       found.heading = heading
     }
     if (code !== undefined) {
       const checked = parseCode(code)
       if (typeof checked === 'string') return bad(`${at}: ${checked}`)
       found.code = checked
+    }
+    if (mermaid !== undefined) {
+      const checked = parseMermaid(mermaid)
+      if ('reason' in checked) return bad(`${at}: ${checked.reason}`)
+      if (template !== undefined && template.headings.length > 0) {
+        if (found.heading === undefined || !template.diagrams.includes(found.heading)) {
+          return bad(`${at}: the template ${template.source} has no diagram in the section of this topic.`)
+        }
+      }
+      found.mermaid = checked.text
     }
     if (ask !== undefined) {
       if (typeof ask !== 'string' || ask.length === 0 || ask.length > 200) {
@@ -77,7 +100,47 @@ export const parseBrief = (input: unknown): BriefResult => {
     }
     topics.push(found)
   }
-  return { isValid: true, brief: { topics } }
+  if (template !== undefined && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b))
+  return { isValid: true, brief: template === undefined ? { topics } : { topics, template } }
+}
+
+// Where a topic goes in the template: the place of its header. A topic with
+// no header of the template goes last. The sort is stable.
+const placeOf = (template: Template, topic: Topic): number => {
+  const at = topic.heading === undefined ? -1 : template.headings.indexOf(topic.heading)
+  return at < 0 ? template.headings.length : at
+}
+
+// The hooks module reads `headings` and `diagrams` from the file. A brief
+// from the session may hold only `source`.
+const parseTemplate = (value: unknown): Template | string => {
+  if (!isRecord(value) || typeof value.source !== 'string' || value.source.trim() === '' || value.source.length > 300) {
+    return '`brief.template.source` must be a file path.'
+  }
+  const headings = value.headings ?? []
+  const diagrams = value.diagrams ?? []
+  const isList = (list: unknown): list is string[] =>
+    Array.isArray(list) && list.length <= MAX_TEMPLATE_HEADINGS && list.every(one => typeof one === 'string' && HEADING.test(one))
+  if (!isList(headings) || !isList(diagrams) || !diagrams.every(one => headings.includes(one))) {
+    return '`brief.template` has a list of headers that is not valid.'
+  }
+  return { source: value.source.trim(), headings, diagrams }
+}
+
+// Gives the text of the diagram, or the reason that it is not valid.
+const parseMermaid = (value: unknown): { text: string } | { reason: string } => {
+  if (typeof value !== 'string') return { reason: '`mermaid` must be a string.' }
+  const text = value.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '')
+  if (text.trim() === '') return { reason: '`mermaid` is empty.' }
+  if (text.length > MAX_CODE_CHARS || text.split('\n').length > MAX_CODE_LINES) {
+    return { reason: `\`mermaid\` is longer than ${MAX_CODE_LINES} lines or ${MAX_CODE_CHARS} characters.` }
+  }
+  if (text.includes('```') || text.includes('~~~')) return { reason: '`mermaid` has a code fence.' }
+  const first = text.split('\n').find(line => line.trim() !== '' && !line.trim().startsWith('%%'))
+  if (first === undefined || !DIAGRAM.test(first.trim())) {
+    return { reason: '`mermaid` does not start with a diagram type, such as `flowchart TD`.' }
+  }
+  return { text }
 }
 
 const parseCode = (value: unknown): Code | string => {
@@ -99,15 +162,44 @@ const squash = (text: string): string => text.replace(/\r\n/g, '\n')
 export const isQuoted = (code: string, source: string): boolean =>
   code.trim() !== '' && squash(source).includes(squash(code))
 
+// The words that a diagram shows: node and edge labels, quoted text, the
+// names of the actors of a sequence diagram, and the text of its messages.
+// An id with no label, such as `A` in `A --> B`, shows no word.
+export const diagramLabels = (text: string): string[] => {
+  const labels: string[] = []
+  const add = (raw: string | undefined): void => {
+    const label = raw?.replace(/<br\s*\/?>/gi, ' ').replace(/[\s"'`]+/g, ' ').trim()
+    if (label !== undefined && label !== '') labels.push(label)
+  }
+  for (const line of text.split('\n')) {
+    if (line.trim().startsWith('%%')) continue
+    for (const found of line.matchAll(/"([^"]*)"|\[+([^\]]*)\]+|\(+([^)]*)\)+|\{+([^}]*)\}+|\|([^|]*)\|/g)) add(found[1] ?? found[2] ?? found[3] ?? found[4] ?? found[5])
+    const actor = /^\s*(?:participant|actor)\s+(\S+)(?:\s+as\s+(.+))?$/.exec(line)
+    if (actor !== null) add(actor[2] ?? actor[1])
+    const message = /^\s*\S+\s*(?:-->>|->>|--x|-x|--\)|-\)|-->|->)\s*[+-]?\S+\s*:\s*(.+)$/.exec(line)
+    if (message !== null) add(message[1])
+  }
+  return labels
+}
+
+// True when each label of the diagram is a part of `source`, in any case.
+export const isDrawnFrom = (diagram: string, source: string): boolean => {
+  const base = squash(source).toLowerCase().replace(/\s+/g, ' ')
+  return diagramLabels(diagram).every(label => base.includes(label.toLowerCase()))
+}
+
 export const codeBlock = (code: Code): string => `\`\`\`${code.lang}\n${code.text}\n\`\`\``
 
+export const mermaidBlock = (text: string): string => `\`\`\`mermaid\n${text}\n\`\`\``
+
 // The parts of a topic that the editor can offer, as Markdown.
-export type Parts = { heading?: string; code?: string }
+export type Parts = { heading?: string; mermaid?: string; code?: string }
 
 // The parts of `topic` that `doc` does not hold yet.
 export const missingParts = (topic: Topic, doc: string): Parts => {
   const parts: Parts = {}
   if (topic.heading !== undefined && !hasHeading(doc, topic.heading)) parts.heading = topic.heading
+  if (topic.mermaid !== undefined && !doc.includes(topic.mermaid)) parts.mermaid = mermaidBlock(topic.mermaid)
   if (topic.code !== undefined && !doc.includes(topic.code.text)) parts.code = codeBlock(topic.code)
   return parts
 }
@@ -119,7 +211,7 @@ export const hasHeading = (doc: string, heading: string): boolean =>
 // The text that the editor puts at the end of `doc` for `parts`. It adds
 // the blank lines that keep the block apart from the text above.
 export const insertionFor = (doc: string, parts: Parts): string => {
-  const blocks = [parts.heading, parts.code].filter((one): one is string => one !== undefined)
+  const blocks = [parts.heading, parts.mermaid, parts.code].filter((one): one is string => one !== undefined)
   if (blocks.length === 0) return ''
   const body = blocks.join('\n\n') + '\n'
   if (doc === '') return body

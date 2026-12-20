@@ -8,11 +8,15 @@ import os from "node:os";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
 
+// lib/template.ts
+var MAX_TEMPLATE_HEADINGS = 40;
+
 // lib/brief.ts
 var MAX_TOPICS = 12;
 var MAX_FACTS = 6;
 var MAX_CODE_LINES = 40;
 var MAX_CODE_CHARS = 2e3;
+var DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|sankey-beta|xychart-beta|block-beta|architecture-beta)\b/;
 var HEADING = /^#{1,4} \S.{0,78}$/;
 var LANG = /^[a-z0-9+#-]{0,20}$/i;
 var ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -21,13 +25,19 @@ var isRecord = (value) => typeof value === "object" && value !== null && !Array.
 var slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 var parseBrief = (input) => {
   if (!isRecord(input) || !Array.isArray(input.topics)) return bad("`brief.topics` must be a list.");
+  let template;
+  if (input.template !== void 0) {
+    const checked = parseTemplate(input.template);
+    if (typeof checked === "string") return bad(checked);
+    template = checked;
+  }
   if (input.topics.length === 0) return bad("`brief.topics` is empty.");
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`);
   const topics = [];
   for (const [index, raw] of input.topics.entries()) {
     const at = `topic ${index + 1}`;
     if (!isRecord(raw)) return bad(`${at} is not an object.`);
-    const { title, source, level, facts, heading, code, ask: ask2 } = raw;
+    const { title, source, level, facts, heading, code, mermaid, ask: ask2 } = raw;
     if (typeof title !== "string" || title.trim() === "" || title.length > 80) {
       return bad(`${at}: \`title\` must be 1 to 80 characters.`);
     }
@@ -51,12 +61,25 @@ var parseBrief = (input) => {
       if (typeof heading !== "string" || !HEADING.test(heading)) {
         return bad(`${at}: \`heading\` must be one line such as "## Install" (levels 1 to 4).`);
       }
+      if (template !== void 0 && template.headings.length > 0 && !template.headings.includes(heading)) {
+        return bad(`${at}: \`heading\` "${heading}" is not a section of the template ${template.source}.`);
+      }
       found.heading = heading;
     }
     if (code !== void 0) {
       const checked = parseCode(code);
       if (typeof checked === "string") return bad(`${at}: ${checked}`);
       found.code = checked;
+    }
+    if (mermaid !== void 0) {
+      const checked = parseMermaid(mermaid);
+      if ("reason" in checked) return bad(`${at}: ${checked.reason}`);
+      if (template !== void 0 && template.headings.length > 0) {
+        if (found.heading === void 0 || !template.diagrams.includes(found.heading)) {
+          return bad(`${at}: the template ${template.source} has no diagram in the section of this topic.`);
+        }
+      }
+      found.mermaid = checked.text;
     }
     if (ask2 !== void 0) {
       if (typeof ask2 !== "string" || ask2.length === 0 || ask2.length > 200) {
@@ -66,7 +89,38 @@ var parseBrief = (input) => {
     }
     topics.push(found);
   }
-  return { isValid: true, brief: { topics } };
+  if (template !== void 0 && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b));
+  return { isValid: true, brief: template === void 0 ? { topics } : { topics, template } };
+};
+var placeOf = (template, topic) => {
+  const at = topic.heading === void 0 ? -1 : template.headings.indexOf(topic.heading);
+  return at < 0 ? template.headings.length : at;
+};
+var parseTemplate = (value) => {
+  if (!isRecord(value) || typeof value.source !== "string" || value.source.trim() === "" || value.source.length > 300) {
+    return "`brief.template.source` must be a file path.";
+  }
+  const headings = value.headings ?? [];
+  const diagrams = value.diagrams ?? [];
+  const isList = (list) => Array.isArray(list) && list.length <= MAX_TEMPLATE_HEADINGS && list.every((one) => typeof one === "string" && HEADING.test(one));
+  if (!isList(headings) || !isList(diagrams) || !diagrams.every((one) => headings.includes(one))) {
+    return "`brief.template` has a list of headers that is not valid.";
+  }
+  return { source: value.source.trim(), headings, diagrams };
+};
+var parseMermaid = (value) => {
+  if (typeof value !== "string") return { reason: "`mermaid` must be a string." };
+  const text = value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+  if (text.trim() === "") return { reason: "`mermaid` is empty." };
+  if (text.length > MAX_CODE_CHARS || text.split("\n").length > MAX_CODE_LINES) {
+    return { reason: `\`mermaid\` is longer than ${MAX_CODE_LINES} lines or ${MAX_CODE_CHARS} characters.` };
+  }
+  if (text.includes("```") || text.includes("~~~")) return { reason: "`mermaid` has a code fence." };
+  const first = text.split("\n").find((line) => line.trim() !== "" && !line.trim().startsWith("%%"));
+  if (first === void 0 || !DIAGRAM.test(first.trim())) {
+    return { reason: "`mermaid` does not start with a diagram type, such as `flowchart TD`." };
+  }
+  return { text };
 };
 var parseCode = (value) => {
   if (!isRecord(value) || typeof value.text !== "string") return "`code` must have a `text` string.";

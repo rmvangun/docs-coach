@@ -19,6 +19,7 @@ import {
   setModel,
 } from '../src/editor/core'
 import { makeNote } from '../lib/notes'
+import { SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
 import type { Brief, TopicStatus } from '../lib/types'
 
 const brief: Brief = {
@@ -215,5 +216,84 @@ describe('scaffold list', () => {
     const h = made('Run:')
     apply(h, { changes: { from: 4, insert: '\n\n```bash\nnpm ci\n```' }, annotations: Transaction.userEvent.of('input.type') })
     assert.deepEqual(h.state.field(scaffoldsField), [])
+  })
+})
+
+describe('template and diagram', () => {
+  const templated: Brief = {
+    template: { source: 'docs/blueprint.md', headings: ['## Install', '## Design', '## Use'], diagrams: ['## Design'] },
+    topics: [
+      { id: 'install', title: 'Install', source: 'README.md', level: 'required', facts: [], heading: '## Install' },
+      {
+        id: 'design',
+        title: 'Design',
+        source: 'src/index.ts',
+        level: 'required',
+        facts: [],
+        heading: '## Design',
+        mermaid: 'flowchart TD\n  A --> B',
+      },
+    ],
+  }
+  const diagram = '```mermaid\nflowchart TD\n  A --> B\n```'
+
+  const withDiagram = (doc: string): Harness => {
+    const first = EditorState.create({
+      doc,
+      extensions: [modelField, scaffoldsField, notesField, editRules(() => {}), history()],
+    })
+    const model = { brief: templated, statuses: templated.topics.map(t => open(t.id)), skippedQuestions: ['install'] }
+    return { state: first.update({ effects: setModel.of(model) }).state, refused: [] }
+  }
+
+  test('the ghost block holds the header and the diagram in that order', () => {
+    const h = withDiagram('I wrote this.')
+    const ghost = ghostOf(h.state)
+    assert.ok(ghost)
+    assert.ok(ghost.text.indexOf('## Design') < ghost.text.indexOf('```mermaid'))
+    assert.ok(ghost.text.includes(diagram))
+  })
+
+  test('accept adds the diagram as one step and one undo removes it', () => {
+    const h = withDiagram('I wrote this.')
+    const spec = scaffoldSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    const added = h.state.doc.toString()
+    assert.ok(added.includes(diagram))
+    assert.equal(ghostOf(h.state), undefined)
+    assert.equal(h.state.field(scaffoldsField).length, 1)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), 'I wrote this.')
+    assert.deepEqual(h.state.field(scaffoldsField), [])
+    assert.ok(run(h, redo))
+    assert.equal(h.state.doc.toString(), added)
+  })
+
+  test('a diagram that is not the offered text is refused', () => {
+    const h = withDiagram('I wrote this.')
+    const changed = '\n\n## Design\n\n```mermaid\nflowchart TD\n  A --> C\n```\n'
+    apply(h, { changes: { from: 13, insert: changed }, annotations: markOf.of('scaffold') })
+    assert.equal(h.state.doc.toString(), 'I wrote this.')
+  })
+
+  test('the offer shrinks when the person typed the diagram', () => {
+    const h = withDiagram('## Design\n\n' + diagram + '\n')
+    assert.equal(ghostOf(h.state), undefined)
+  })
+
+  test('a typed diagram counts as text and an accepted one does not', () => {
+    const typed = withDiagram('Design:')
+    apply(typed, { changes: { from: 7, insert: '\n\n' + diagram }, annotations: Transaction.userEvent.of('input.type') })
+    assert.deepEqual(typed.state.field(scaffoldsField), [])
+    assert.ok(withoutScaffolds(typed.state.doc.toString(), typed.state.field(scaffoldsField)).includes('A --> B'))
+
+    const accepted = withDiagram('Design:')
+    const spec = scaffoldSpec(accepted.state)
+    assert.ok(spec)
+    apply(accepted, spec)
+    const text = withoutScaffolds(accepted.state.doc.toString(), accepted.state.field(scaffoldsField))
+    assert.ok(!text.includes('A --> B'))
+    assert.ok(text.includes(SCAFFOLD_MARK))
   })
 })

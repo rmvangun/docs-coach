@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { codeBlock, insertionFor, isQuoted, missingParts, parseBrief } from '../lib/brief'
+import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
 import { parseReview } from '../lib/coach'
-import { applyCoverage, initStatuses, isComplete, label, markHeadings, parseCoverReply, setSkipped } from '../lib/coverage'
+import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
 import { firstFree, isLinkMarkupOnly, isLinkable, linkEdits, readLinks } from '../lib/links'
 import { NoteGate, addNote, dismissNote, makeNote, noteProblem, stepNotes } from '../lib/notes'
 import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
 import { nextQuestion } from '../lib/questions'
 import { classifyEdit } from '../lib/rules'
 import { offerFor, offerText } from '../lib/scaffold'
+import { readTemplate } from '../lib/template'
 import { longestSharedRun, paragraphAt, proseOf, sentenceAround, SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
 
 const BRIEF = {
@@ -430,5 +431,149 @@ describe('paths', () => {
 
   test('draft names differ for paths that give the same characters', async () => {
     expect(draftName('/a/b-c.md')).not.toBe(draftName('/a-b/c.md'))
+  })
+})
+
+const EXAMPLE = [
+  '# Blueprint',
+  '',
+  '## Overview',
+  '',
+  '```md',
+  '## Not a section',
+  '```',
+  '',
+  '## Design',
+  '',
+  '### Flow',
+  '',
+  '```mermaid',
+  'flowchart TD',
+  '  A --> B',
+  '```',
+  '',
+  '## Use',
+].join('\n')
+
+const DIAGRAM = 'flowchart TD\n  A --> B'
+
+describe('template', () => {
+  test('reads the headers in order and skips the title and fenced lines', async () => {
+    const template = readTemplate('docs/blueprint.md', EXAMPLE)
+    expect(template.source).toBe('docs/blueprint.md')
+    expect(template.headings).toEqual(['## Overview', '## Design', '### Flow', '## Use'])
+  })
+
+  test('a section with a diagram, or a subsection with one, is a diagram section', async () => {
+    expect(readTemplate('a.md', EXAMPLE).diagrams).toEqual(['## Design', '### Flow'])
+  })
+
+  const withTemplate = (topics: unknown[]) => parseBrief({ template: readTemplate('docs/blueprint.md', EXAMPLE), topics })
+  const topic = (title: string, extra: object = {}) => ({ title, source: 'src/a.ts', level: 'suggested', ...extra })
+
+  test('puts the topics in the order of the template', async () => {
+    const result = withTemplate([
+      topic('Use', { heading: '## Use' }),
+      topic('Loose'),
+      topic('Overview', { heading: '## Overview' }),
+    ])
+    if (!result.isValid) throw new Error(result.reason)
+    expect(result.brief.topics.map(one => one.id)).toEqual(['overview', 'use', 'loose'])
+  })
+
+  test('refuses a header that the template does not hold', async () => {
+    expect(withTemplate([topic('Keys', { heading: '## Keys' })]).isValid).toBe(false)
+  })
+
+  test('accepts a diagram only in a section where the template has one', async () => {
+    expect(withTemplate([topic('Design', { heading: '## Design', mermaid: DIAGRAM })]).isValid).toBe(true)
+    expect(withTemplate([topic('Use', { heading: '## Use', mermaid: DIAGRAM })]).isValid).toBe(false)
+    expect(withTemplate([topic('Design', { mermaid: DIAGRAM })]).isValid).toBe(false)
+  })
+
+  test('accepts a diagram when the brief has no template', async () => {
+    const result = parseBrief({ topics: [topic('Design', { mermaid: DIAGRAM })] })
+    expect(result.isValid).toBe(true)
+  })
+
+  test('refuses a diagram with a fence, no type, or too many lines', async () => {
+    const one = (mermaid: string) => parseBrief({ topics: [topic('Design', { mermaid })] }).isValid
+    expect(one('flowchart TD\n```\nA')).toBe(false)
+    expect(one('A --> B')).toBe(false)
+    expect(one('  ')).toBe(false)
+    expect(one('flowchart TD\n' + '  A --> B\n'.repeat(60))).toBe(false)
+    expect(one('%% a comment\nsequenceDiagram\n  A->>B: Hi')).toBe(true)
+  })
+
+  test('refuses a template with a list that is not valid', async () => {
+    expect(parseBrief({ template: { source: '' }, topics: [topic('A')] }).isValid).toBe(false)
+    expect(parseBrief({ template: { source: 'a.md', headings: ['## A'], diagrams: ['## B'] }, topics: [topic('A')] }).isValid).toBe(false)
+    expect(parseBrief({ template: { source: 'a.md' }, topics: [topic('A')] }).isValid).toBe(true)
+  })
+
+  test('the questions follow the order of the template over the required level', async () => {
+    const result = withTemplate([
+      topic('Use', { heading: '## Use', level: 'required' }),
+      topic('Overview', { heading: '## Overview', level: 'suggested' }),
+    ])
+    if (!result.isValid) throw new Error(result.reason)
+    expect(nextQuestion(result.brief, initStatuses(result.brief), [])?.topicId).toBe('overview')
+  })
+
+  test('lists the template sections that the draft lacks', async () => {
+    const result = withTemplate([topic('Use', { heading: '## Use' })])
+    if (!result.isValid) throw new Error(result.reason)
+    expect(missingSections(result.brief, '## Overview\n\nText.\n\n## Use\n')).toEqual(['## Design', '### Flow'])
+    expect(missingSections(parsed(), '')).toEqual([])
+  })
+})
+
+describe('diagram scaffold', () => {
+  const result = parseBrief({
+    topics: [{ title: 'Design', source: 'src/a.ts', level: 'required', heading: '## Design', mermaid: DIAGRAM, code: { lang: 'sh', text: 'make' } }],
+  })
+  if (!result.isValid) throw new Error(result.reason)
+  const topic = result.brief.topics[0]!
+  const block = '```mermaid\nflowchart TD\n  A --> B\n```'
+
+  test('offers the header, the diagram, and the code, in that order', async () => {
+    expect(mermaidBlock(DIAGRAM)).toBe(block)
+    const offer = offerFor(topic, 'Intro.')
+    expect(offerText(offer!, 'Intro.')).toBe(`\n\n## Design\n\n${block}\n\n\`\`\`sh\nmake\n\`\`\`\n`)
+  })
+
+  test('offers only the diagram when the draft holds the other parts', async () => {
+    const doc = '## Design\n\n```sh\nmake\n```\n'
+    expect(offerText(offerFor(topic, doc)!, doc)).toBe(`\n${block}\n`)
+  })
+
+  test('offers nothing once the draft holds every part', async () => {
+    expect(offerFor(topic, `## Design\n\n${block}\n\n\`\`\`sh\nmake\n\`\`\`\n`)).toBeUndefined()
+  })
+
+  test('the edit filter allows the exact offered text and nothing else', async () => {
+    const offered = offerText(offerFor(topic, 'Text')!, 'Text')
+    const info = (insert: string) => ({ before: 'Text', event: 'input.scaffold', mark: 'scaffold' as const, edits: [{ from: 4, to: 4, insert }] })
+    expect(classifyEdit(info(offered), offered).isAllowed).toBe(true)
+    expect(classifyEdit(info(offered.replace('A --> B', 'A --> C')), offered).isAllowed).toBe(false)
+  })
+
+  test('reads the labels of a flow diagram and a sequence diagram', async () => {
+    expect(diagramLabels('flowchart TD\n  A[Editor] -->|spool| B("Hooks module")\n  B --> C{Model}')).toEqual(['Editor', 'spool', 'Hooks module', 'Model'])
+    expect(diagramLabels('sequenceDiagram\n  participant E as Editor\n  E->>Hooks: Check draft')).toEqual(['Editor', 'Check draft'])
+    expect(diagramLabels(DIAGRAM)).toEqual([])
+  })
+
+  test('a diagram is drawn from a source that holds each label', async () => {
+    const source = 'The Editor writes to the spool.\nThe Hooks module reads it.'
+    expect(isDrawnFrom('flowchart TD\n  A[editor] -->|spool| B[Hooks module]', source)).toBe(true)
+    expect(isDrawnFrom('flowchart TD\n  A[Editor] --> B[Database]', source)).toBe(false)
+    expect(isDrawnFrom(DIAGRAM, source)).toBe(true)
+  })
+
+  test('an accepted diagram gives way to a mark and a typed one stays', async () => {
+    const inserted = `\n\n${block}`
+    expect(withoutScaffolds(`Design:${inserted}`, [inserted])).not.toContain('A --> B')
+    expect(withoutScaffolds(`Design:${inserted}`, [])).toContain('A --> B')
   })
 })

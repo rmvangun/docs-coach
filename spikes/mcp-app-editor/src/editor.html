@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 13px; }
+  body { margin: 0; padding: 8px; }
+  #editor { border: 1px solid #8886; border-radius: 6px; height: 260px; }
+  .cm-editor { height: 100%; font-size: 14px; }
+  .cm-scroller { overflow: auto; }
+  .cm-editor.cm-focused { outline: 2px solid #4a8cff; }
+  .cm-content { font-family: ui-monospace, Menlo, monospace; }
+  #bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
+  button { font: inherit; padding: 3px 8px; }
+  #status, #boot, #uptime { font-family: ui-monospace, Menlo, monospace; font-size: 11px; opacity: .8; }
+  .logs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .log { height: 150px; overflow: auto; border: 1px solid #8884; border-radius: 4px; padding: 4px;
+         font-family: ui-monospace, Menlo, monospace; font-size: 11px; white-space: pre-wrap; }
+  h4 { margin: 8px 0 2px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="editor"></div>
+<div id="bar">
+  <button id="btn-message">Send as message (ui/message)</button>
+  <button id="btn-context">Update model context</button>
+  <button id="btn-tool">Save via tool (tools/call)</button>
+  <button id="btn-size">Resize to content</button>
+  <button id="btn-fs">Fullscreen</button>
+  <button id="btn-pip">Picture-in-picture</button>
+  <label><input type="checkbox" id="auto"> auto-context on change</label>
+</div>
+<div id="status"></div>
+<div><span id="boot"></span> <span id="uptime"></span></div>
+<div class="logs">
+  <div><h4>Keys and input events (newest first)</h4><div class="log" id="keylog"></div></div>
+  <div><h4>Protocol and lifecycle events</h4><div class="log" id="evlog"></div></div>
+</div>
+<script type="module">/*BUNDLE*/</script>
+</body>
+</html>

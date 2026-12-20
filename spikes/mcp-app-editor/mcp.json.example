@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "editor-spike": {
+      "command": "node",
+      "args": ["spikes/mcp-app-editor/dist/server.mjs"]
+    }
+  }
+}

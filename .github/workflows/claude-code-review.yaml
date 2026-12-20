@@ -82,6 +82,18 @@ jobs:
           ref: ${{ steps.head.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # The checkout keeps no credentials, so the model cannot read the
+      # token from .git/config. This step passes the token to one fetch.
+      - name: Fetch base ref
+        if: steps.head.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c "http.https://github.com/.extraheader=Authorization: basic $AUTH" \
+            fetch origin "$BASE_REF"
       - if: steps.head.outputs.sha != ''
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         continue-on-error: true
@@ -182,6 +194,15 @@ jobs:
           ref: ${{ inputs.head_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Fetch base ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_REF: ${{ inputs.base_ref }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c "http.https://github.com/.extraheader=Authorization: basic $AUTH" \
+            fetch origin "$BASE_REF"
       - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         continue-on-error: true
         env:

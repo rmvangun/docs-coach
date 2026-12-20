@@ -9,7 +9,7 @@ import * as C from './lib/coach'
 import type { Coach } from './lib/coach'
 import { GATE, isSpecial, judge, startGate } from './lib/gate'
 import type { GateState } from './lib/gate'
-import { caretRow, layout, runs, verticalMove } from './lib/layout'
+import { caretRow, layout, runs, verticalMove, wrapText } from './lib/layout'
 import type { Row, Style } from './lib/layout'
 import { keyLabel, matches } from './lib/protocol'
 import type { EditorEvent, EditorProps, TraceEntry } from './lib/protocol'
@@ -385,23 +385,21 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   const { buf, coach } = m
   const note = coach.note
   const isNoteShown = note !== null && (coach.mode === 'stop' || coach.mode === 'offer')
-  const noteLines: string[] = []
-  if (isNoteShown && note !== null) {
-    noteLines.push(note.text)
-    if (note.ask !== undefined) noteLines.push(note.ask)
-    noteLines.push(hints(m))
-  }
+  const columns = surface.columns > 0 ? surface.columns : 60
+  const panel = m.props.coach.isRevise ? panelRows(m, isNoteShown, columns) : []
   m.rows = layout({
     text: buf.text,
     caret: buf.caret,
     selection: B.selection(buf),
-    mark: isNoteShown && note !== null ? { from: note.from, to: note.to } : null,
-    fix: isNoteShown && coach.mode === 'offer' && note?.fix !== undefined ? note.fix : null,
-    noteLines,
+    mark:
+      isNoteShown && note !== null
+        ? { from: note.from, to: note.to, isCut: coach.mode === 'offer' && note.fix !== undefined }
+        : null,
     paragraph: paragraphAt(buf.text, buf.caret),
-    columns: surface.columns > 0 ? surface.columns : 60,
+    columns,
   })
-  const height = m.props.isWindowed && surface.rows > 0 ? surface.rows : m.rows.length
+  const room = Math.max(1, surface.rows - panel.length)
+  const height = m.props.isWindowed && surface.rows > 0 ? room : m.rows.length
   const at = caretRow(m.rows, buf.caret)
   if (at < m.top) m.top = at
   if (at >= m.top + height) m.top = at - height + 1
@@ -409,6 +407,13 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   const shown = m.rows.slice(m.top, m.top + height)
   return (
     <Box flexDirection="column" flexGrow={1}>
+      {panel.map((row, i) => (
+        <Box key={`panel-${i}`}>
+          <Text wrap="clip" mono {...PANEL_STYLES[row.style]}>
+            {row.text === '' ? ' ' : row.text}
+          </Text>
+        </Box>
+      ))}
       {shown.map((row, i) => (
         <Box key={`row-${m.top + i}`}>
           <Text wrap="clip" mono>
@@ -422,6 +427,40 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
       ))}
     </Box>
   )
+}
+
+// The rows that the note area above the text has in the revise mode. It
+// has the same height for every note that fits in it, so the text below
+// does not move when a note comes or goes. A line closes it.
+const PANEL_ROWS = 4
+
+type PanelStyle = 'note' | 'ask' | 'fix' | 'hint' | 'rule'
+
+const panelRows = (m: Model, isNoteShown: boolean, columns: number): { text: string; style: PanelStyle }[] => {
+  const note = m.coach.note
+  const rows: { text: string; style: PanelStyle }[] = []
+  const add = (line: string, style: PanelStyle) => {
+    for (const text of wrapText(line, columns)) rows.push({ text, style })
+  }
+  if (isNoteShown && note !== null) {
+    add(note.text, 'note')
+    if (note.ask !== undefined) add(note.ask, 'ask')
+    if (note.fix !== undefined) add(`Replace "${note.quote ?? ''}" with "${note.fix}".`, 'fix')
+    add(hints(m), 'hint')
+  } else {
+    add('Notes show here when you stop typing.', 'hint')
+  }
+  while (rows.length < PANEL_ROWS) rows.push({ text: '', style: 'hint' })
+  rows.push({ text: '─'.repeat(Math.max(8, columns)), style: 'rule' })
+  return rows
+}
+
+const PANEL_STYLES: Record<PanelStyle, Record<string, unknown>> = {
+  note: { bold: true, color: ACCENT },
+  ask: { color: ACCENT },
+  fix: {},
+  hint: { dimColor: true },
+  rule: { dimColor: true },
 }
 
 const hints = (m: Model): string => {
@@ -443,6 +482,4 @@ const STYLES: Record<Style, Record<string, unknown>> = {
   mark: { color: ACCENT, underline: true },
   cut: { color: ACCENT, strikethrough: true },
   select: { inverse: true, dimColor: true },
-  ghost: { dimColor: true, italic: true },
-  note: { dimColor: true, size: 'footnote' },
 }

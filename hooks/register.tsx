@@ -184,7 +184,7 @@ export const register: Register = on => {
       docId: `${open.abs}#${open.current}#${open.generation}`,
       doc: section.body,
       kinds: section.kinds,
-      coach: { note: open.mode === 'revise' ? open.note : null },
+      coach: { note: open.mode === 'revise' ? open.note : null, isRevise: open.mode === 'revise' },
       keys: KEYS,
       ack: open.ack,
       trace: tracing.isOn,

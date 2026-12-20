@@ -104,18 +104,20 @@ describe('the note', () => {
   }
 
   for (const surface of SURFACES) {
-    test(`shows when it comes, and hides while keys come (${surface})`, async ($, on) => {
+    test(`shows above the text when it comes, and stays while keys come (${surface})`, async ($, on) => {
       engine(on, draftOf(body, note))
       const ui = await $.ui.mount({ ...PANE, surface })
       await ui.resize({ columns: 70, rows: 10, in: 'editor' })
       await ui.advance(20)
-      expect(shown(await ui.drawn({ in: 'editor' }))).toContain(note.text)
+      const before = shown(await ui.drawn({ in: 'editor' }))
+      expect(before).toContain(note.text)
+      expect(before.indexOf(note.text)).toBeLessThan(before.indexOf('One is here.'))
 
       await ui.key({ key: 'end' })
       for (const key of ' Five') {
         await ui.key({ key: key === ' ' ? 'space' : key })
         await ui.advance(120)
-        expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain(note.text)
+        expect(shown(await ui.drawn({ in: 'editor' }))).toContain(note.text)
       }
 
       await ui.unmount()

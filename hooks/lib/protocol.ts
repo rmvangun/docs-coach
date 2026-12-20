@@ -36,7 +36,9 @@ export type EditorProps = {
   docId: string
   doc: string
   kinds: string
-  coach: { note: Note | null }
+  // `isRevise` is true in the revise mode. Then the editor shows the note
+  // above the text.
+  coach: { note: Note | null; isRevise: boolean }
   keys: KeyMap
   // The id of the last event that the hooks module took in. The editor
   // sends each event again until it sees its id here.

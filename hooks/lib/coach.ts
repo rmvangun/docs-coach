@@ -3,9 +3,10 @@
 // coach decides when the note shows.
 //
 // The modes:
-//   trail  Keys come. A note does not show.
-//   stop   The note shows. The editor marks its span and shows the note
-//          on the line below.
+//   trail  Keys come and no note shows. A note that comes now waits for
+//          a pause.
+//   stop   The note shows. The editor underlines its span and shows the
+//          note above the text. It stays while keys come.
 //   offer  A stop whose note has a fix or a question. The accept key
 //          applies the fix, or opens a line for the answer.
 //   wait   No note shows.
@@ -94,12 +95,11 @@ export const shift = (
   return { ...coach, note: null, done: [...coach.done, note.id].slice(-50) }
 }
 
-// Records a key. A shown note hides until the keys stop.
-export const onKey = (coach: Coach, now: number): Coach => ({
-  ...coach,
-  mode: 'trail',
-  lastKey: now,
-})
+// Records a key. A note that shows stays.
+export const onKey = (coach: Coach, now: number): Coach => {
+  const isShown = coach.mode === 'stop' || coach.mode === 'offer'
+  return { ...coach, mode: isShown ? coach.mode : 'trail', lastKey: now }
+}
 
 // Marks the note as handled.
 export const finishNote = (coach: Coach): Coach => ({

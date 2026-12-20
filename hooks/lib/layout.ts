@@ -9,14 +9,11 @@ export type Style =
   // A marked quote that the fix replaces.
   | 'cut'
   | 'select'
-  | 'ghost'
-  | 'note'
 
 export type Cell = {
   ch: string
-  // The text offset the cell stands at. A cell that the text does not hold
-  // (the fix, a caret after the end) has the offset of the
-  // character after it.
+  // The text offset the cell stands at. The caret after the end of a line
+  // has the offset of the line end.
   at: number
   style: Style
 }
@@ -26,18 +23,15 @@ export type Row = {
   // The first and the last offset that the caret can have on the row.
   start: number
   end: number
-  isNote: boolean
 }
 
 export type LayoutInput = {
   text: string
   caret: number
   selection: { from: number; to: number }
-  mark: { from: number; to: number } | null
-  // Gray replacement text that shows after the marked span.
-  fix: string | null
-  // Lines that show below the row that holds the end of the marked span.
-  noteLines: string[]
+  // The span of the note that shows. It is underlined, or struck
+  // through when `isCut` is true.
+  mark: { from: number; to: number; isCut: boolean } | null
   // The current paragraph. Text outside it is faint.
   paragraph: { start: number; end: number }
   columns: number
@@ -48,26 +42,23 @@ export const layout = (input: LayoutInput): Row[] => {
   const lines = cellLines(input)
   const rows: Row[] = []
   for (const line of lines) rows.push(...wrap(line.cells, line.start, line.end, columns))
-  if (input.mark === null || input.noteLines.length === 0) return rows
-  const last = Math.max(input.mark.from, input.mark.to - 1)
-  let after = -1
-  rows.forEach((row, i) => {
-    if (row.start <= last) after = i
-  })
-  const notes: Row[] = []
-  for (const line of input.noteLines) {
-    const cells = Array.from(line).map(ch => ({ ch, at: -1, style: 'note' as const }))
-    for (const row of wrap(cells, -1, -1, columns)) notes.push({ ...row, isNote: true })
-  }
-  rows.splice(after + 1, 0, ...notes)
   return rows
+}
+
+// Wraps a line of plain text at word edges to rows of `columns` or fewer
+// characters.
+export const wrapText = (line: string, columns: number): string[] => {
+  const cells = Array.from(line).map((ch, at) => ({ ch, at, style: 'text' as const }))
+  return wrap(cells, 0, cells.length, Math.max(8, columns)).map(row =>
+    row.cells.map(cell => cell.ch).join('').trimEnd(),
+  )
 }
 
 // Gives the index of the text row that holds the caret.
 export const caretRow = (rows: readonly Row[], caret: number): number => {
   let found = 0
   rows.forEach((row, i) => {
-    if (!row.isNote && row.start <= caret && caret <= row.end) found = i
+    if (row.start <= caret && caret <= row.end) found = i
   })
   return found
 }
@@ -80,9 +71,7 @@ export const verticalMove = (
   way: -1 | 1,
   goal: number,
 ): number | undefined => {
-  let i = caretRow(rows, caret) + way
-  while (i >= 0 && i < rows.length && rows[i]?.isNote === true) i += way
-  const row = rows[i]
+  const row = rows[caretRow(rows, caret) + way]
   if (row === undefined) return undefined
   return Math.min(row.start + goal, row.end)
 }
@@ -90,14 +79,14 @@ export const verticalMove = (
 type Line = { cells: Cell[]; start: number; end: number }
 
 const cellLines = (input: LayoutInput): Line[] => {
-  const { text, caret, selection, mark, fix, paragraph } = input
+  const { text, caret, selection, mark, paragraph } = input
   const lines: Line[] = []
   let cells: Cell[] = []
   let start = 0
   const styleAt = (i: number): Style => {
     if (i === caret && selection.from === selection.to) return 'caret'
     if (i >= selection.from && i < selection.to) return 'select'
-    if (mark !== null && i >= mark.from && i < mark.to) return fix === null ? 'mark' : 'cut'
+    if (mark !== null && i >= mark.from && i < mark.to) return mark.isCut ? 'cut' : 'mark'
     if (i < paragraph.start || i > paragraph.end) return 'faint'
     return 'text'
   }
@@ -107,9 +96,6 @@ const cellLines = (input: LayoutInput): Line[] => {
     }
   }
   for (let i = 0; i <= text.length; i++) {
-    if (fix !== null && mark !== null && i === mark.to) {
-      for (const ch of Array.from(` ${fix}`)) cells.push({ ch, at: i, style: 'ghost' })
-    }
     if (i === text.length) {
       pushGap(i)
       lines.push({ cells, start, end: i })
@@ -143,10 +129,10 @@ const wrap = (cells: Cell[], start: number, end: number, columns: number): Row[]
     const head = rest.slice(0, cut)
     rest = rest.slice(cut)
     const nextStart = rest[0]?.at ?? end
-    rows.push({ cells: head, start: rowStart, end: Math.max(rowStart, nextStart - 1), isNote: false })
+    rows.push({ cells: head, start: rowStart, end: Math.max(rowStart, nextStart - 1) })
     rowStart = nextStart
   }
-  rows.push({ cells: rest, start: rowStart, end, isNote: false })
+  rows.push({ cells: rest, start: rowStart, end })
   return rows
 }
 

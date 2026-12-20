@@ -140,7 +140,18 @@ describe('the look', () => {
   const body = '## Install\n\nRun the installer. Then open it.'
   const note: Note = { id: 'n1', from: body.indexOf('Run'), to: body.indexOf('.') + 1, text: 'Say which installer.' }
 
-  test('on the desktop the text is in the body face with a thin caret and the note in a card', async ($, on) => {
+  // Gives true when a Box in the tree is drawn at an absolute place.
+  const hasFloat = (tree: unknown): boolean => {
+    const walk = (node: unknown): boolean => {
+      if (typeof node !== 'object' || node === null) return false
+      const element = node as Tree
+      if (element.type === 'Box' && element.props?.position === 'absolute') return true
+      return childrenOf(element).some(walk)
+    }
+    return walk(tree)
+  }
+
+  test('on the desktop the caret is a thin bar over the text, so the letters do not move', async ($, on) => {
     engine(on, draftOf(body, note))
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.resize({ columns: 70, rows: 14, in: 'editor' })
@@ -148,7 +159,8 @@ describe('the look', () => {
     const drawn = await ui.drawn({ in: 'editor' })
     expect(hasProp(drawn, 'mono')).toBe(false)
     expect(hasProp(drawn, 'inverse')).toBe(false)
-    expect(shown(drawn)).toContain('▏')
+    expect(hasFloat(drawn)).toBe(true)
+    expect(shown(drawn)).toContain('Run the installer. Then open it.')
     expect(shown(drawn)).toContain(note.text)
     expect(shown(drawn)).not.toContain('───')
     await ui.unmount()
@@ -162,10 +174,83 @@ describe('the look', () => {
     const drawn = await ui.drawn({ in: 'editor' })
     expect(hasProp(drawn, 'mono')).toBe(true)
     expect(hasProp(drawn, 'inverse')).toBe(true)
-    expect(shown(drawn)).not.toContain('▏')
+    expect(hasFloat(drawn)).toBe(false)
     expect(shown(drawn)).toContain(note.text)
     await ui.unmount()
   })
+})
+
+describe('the pointer', () => {
+  for (const surface of SURFACES) {
+    test(`a click puts the caret, and a drag or a double click selects (${surface})`, async ($, on) => {
+      engine(on, draftOf('One two three.'))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      // Types `text` one key at a time, at a person's speed.
+      const type = async (text: string) => {
+        for (const key of text) {
+          await ui.key({ key: key === ' ' ? 'space' : key })
+          await ui.advance(120)
+        }
+      }
+
+      // The caret goes before "two", and the typed text goes there.
+      await ui.pointer({ type: 'down', x: 4, y: 0, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 4, y: 0, button: 'left', in: 'editor' })
+      await ui.advance(500)
+      await type('big ')
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('One big two three.')
+
+      // A drag over "big " selects it, and a key replaces it.
+      await ui.advance(600)
+      await ui.pointer({ type: 'down', x: 4, y: 0, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'move', x: 8, y: 0, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 8, y: 0, button: 'left', in: 'editor' })
+      await ui.advance(500)
+      await type('x')
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('One xtwo three.')
+
+      // A double click selects the word "three.".
+      await ui.advance(600)
+      await ui.pointer({ type: 'down', x: 10, y: 0, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 10, y: 0, button: 'left', in: 'editor' })
+      await ui.advance(100)
+      await ui.pointer({ type: 'down', x: 10, y: 0, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 10, y: 0, button: 'left', in: 'editor' })
+      await ui.advance(500)
+      await type('y')
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('One xtwo y')
+      expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('three')
+
+      await ui.unmount()
+    })
+  }
+})
+
+describe('the pointer under the note area', () => {
+  for (const surface of SURFACES) {
+    test(`a click lands on the text below the note area (${surface})`, async ($, on) => {
+      const note: Note = { id: 'n1', from: 0, to: 3, text: 'Say more.' }
+      engine(on, draftOf('One two three.', note))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 12, in: 'editor' })
+      await ui.advance(20)
+      // The note area has four rows and a closing row.
+      await ui.pointer({ type: 'down', x: 4, y: 5, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 4, y: 5, button: 'left', in: 'editor' })
+      // A click on the note area does not move the caret.
+      await ui.pointer({ type: 'down', x: 2, y: 1, button: 'left', in: 'editor' })
+      await ui.pointer({ type: 'up', x: 2, y: 1, button: 'left', in: 'editor' })
+      await ui.advance(500)
+      for (const key of 'big ') {
+        await ui.key({ key: key === ' ' ? 'space' : key })
+        await ui.advance(120)
+      }
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('One big two three.')
+      await ui.unmount()
+    })
+  }
 })
 
 describe('the editor keys', () => {

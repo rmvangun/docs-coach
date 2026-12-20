@@ -54,6 +54,21 @@ export const wrapText = (line: string, columns: number): string[] => {
   )
 }
 
+// Gives the caret offset at a point over the rows. `row` is an index in
+// `rows`, and `column` is the cell edge before the point. A point above
+// the rows gives the first offset, and a point below them the last.
+export const offsetAt = (rows: readonly Row[], row: number, column: number): number => {
+  const first = rows[0]
+  const last = rows[rows.length - 1]
+  if (first === undefined || last === undefined) return 0
+  if (row < 0) return first.start
+  const found = rows[row]
+  if (found === undefined) return last.end
+  if (column <= 0) return found.start
+  const cell = found.cells[column]
+  return cell === undefined ? found.end : Math.min(cell.at, found.end)
+}
+
 // Gives the index of the text row that holds the caret.
 export const caretRow = (rows: readonly Row[], caret: number): number => {
   let found = 0

@@ -229,11 +229,13 @@ export const register: Register = on => {
             </Box>
           )}
           <Box flexDirection="column" flexGrow={1} paddingX="lg" paddingY="md" borderStyle="round" borderColor="subtle">
-            {Client !== undefined ? (
-              <Client key="editor" module="./editor.tsx" props={props} flexGrow={1} autoFocus />
-            ) : (
-              <Text>{section.body}</Text>
-            )}
+            <Box mono flexDirection="column" flexGrow={1}>
+              {Client !== undefined ? (
+                <Client key="editor" module="./editor.tsx" props={props} flexGrow={1} autoFocus />
+              ) : (
+                <Text>{section.body}</Text>
+              )}
+            </Box>
           </Box>
           <Text size="caption" dimColor>
             {hint(open, false)}

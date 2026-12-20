@@ -2,14 +2,14 @@
 // the text, Ryan's caret and the coach, and takes keys through the edit
 // gate. It reaches the hooks module only by `surface.post`.
 
-import type { ClientKeyEvent, ClientModule, ClientSurface, RenderElement } from 'claude-code'
+import type { ClientKeyEvent, ClientModule, ClientPointerEvent, ClientSurface, RenderElement } from 'claude-code'
 import * as B from './lib/buffer'
 import type { Buffer } from './lib/buffer'
 import * as C from './lib/coach'
 import type { Coach } from './lib/coach'
 import { GATE, isSpecial, judge, startGate } from './lib/gate'
 import type { GateState } from './lib/gate'
-import { caretRow, layout, runs, verticalMove, wrapText } from './lib/layout'
+import { caretRow, layout, offsetAt, runs, verticalMove, wrapText } from './lib/layout'
 import type { Row, Style } from './lib/layout'
 import { keyLabel, matches } from './lib/protocol'
 import type { EditorEvent, EditorProps, TraceEntry } from './lib/protocol'
@@ -47,6 +47,12 @@ type Model = {
   undrawn: { entry: TraceEntry; at: number }[]
   rows: Row[]
   top: number
+  // The row of the region where the text starts, under the note area.
+  textTop: number
+  // True while the left button is down after a press on the text.
+  isDragging: boolean
+  // The last press, to find a double click.
+  lastPress: { at: number; time: number }
 }
 
 type State = { m: Model; v: number }
@@ -79,6 +85,9 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
     undrawn: [],
     rows: [],
     top: 0,
+    textTop: 0,
+    isDragging: false,
+    lastPress: { at: -1, time: -Infinity },
   }
   record(m, '(start)', 'start', `${props.doc.length} characters`)
   let version = 0
@@ -88,6 +97,9 @@ const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
   })
   surface.onKey(e => {
     if (key(m, e)) bump()
+  })
+  surface.onPointer(e => {
+    if (pointer(m, e)) bump()
   })
   return m
 }
@@ -245,6 +257,40 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
   return isEdited
 }
 
+// The most time between two presses of a double click, in milliseconds.
+const DOUBLE_CLICK = 400
+
+// Takes a pointer event. A press puts the caret at the point, a drag
+// selects, a press with shift selects to the point, and a double click
+// selects the word. Gives true when the drawing changed.
+const pointer = (m: Model, e: ClientPointerEvent): boolean => {
+  if (e.type === 'up' || e.type === 'leave') {
+    m.isDragging = false
+    return false
+  }
+  const isPress = e.type === 'down' && e.button === 'left'
+  const isDrag = e.type === 'move' && e.button === 'left' && m.isDragging
+  if (!isPress && !isDrag) return false
+  const y = Math.floor(e.fine?.y ?? e.y)
+  if (isPress && y < m.textTop) return false
+  const column = e.fine === undefined ? e.x : Math.round(e.fine.x)
+  const at = offsetAt(m.rows, m.top + y - m.textTop, column)
+  catchUp(m)
+  let buf: Buffer
+  if (isPress) {
+    const isDouble = at === m.lastPress.at && m.now - m.lastPress.time < DOUBLE_CLICK
+    m.lastPress = { at, time: m.now }
+    m.isDragging = true
+    buf = isDouble ? B.selectWord(m.buf, at) : B.moveTo(m.buf, at, e.shift === true)
+  } else {
+    buf = B.moveTo(m.buf, at, true)
+  }
+  if (buf.caret === m.buf.caret && buf.anchor === m.buf.anchor) return false
+  m.buf = buf
+  if (isPress) record(m, '(click)', 'move', `caret at ${at}`)
+  return true
+}
+
 type Command = keyof EditorProps['keys']
 
 const COMMANDS: Command[] = ['accept', 'dismiss', 'undo', 'redo', 'next', 'previous', 'mode']
@@ -391,7 +437,8 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   const isRich = m.props.isRich
   const width = surface.columns > 0 ? surface.columns : 60
   const columns = isRich ? Math.min(width, RICH_COLUMNS) : width
-  const panel = m.props.coach.isRevise && !isRich ? panelRows(m, isNoteShown, columns) : []
+  const panel = m.props.coach.isRevise ? panelRows(m, isNoteShown, isRich ? columns - 2 : columns, isRich) : []
+  m.textTop = panel.length
   m.rows = layout({
     text: buf.text,
     caret: buf.caret,
@@ -410,7 +457,7 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   if (at >= m.top + height) m.top = at - height + 1
   m.top = Math.max(0, Math.min(m.top, Math.max(0, m.rows.length - height)))
   const shown = m.rows.slice(m.top, m.top + height)
-  if (isRich) return drawRich(m, surface, shown, isNoteShown)
+  if (isRich) return drawRich(m, surface, panel, shown)
   return (
     <Box flexDirection="column" flexGrow={1}>
       {panel.map((row, i) => (
@@ -435,79 +482,47 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   )
 }
 
-// Draws the editor on the desktop: the note in a card above the text,
-// and the text in the body face, with a thin caret and headings in a
-// larger size.
+// Draws the editor on the desktop. The pane puts it on the monospaced
+// grid, so that a pointer cell is one character. The note is in a block
+// with an accent bar, and the caret is a thin bar over the text, so the
+// letters do not move when the caret moves.
 const drawRich = (
   m: Model,
   surface: ClientSurface<State>,
+  panel: readonly PanelRow[],
   shown: readonly Row[],
-  isNoteShown: boolean,
 ): RenderElement => {
   const { Box, Text } = surface.elements
   const text = m.buf.text
-  const note = m.coach.note
+  const caret = m.buf.caret
+  const isCaretShown = !B.hasSelection(m.buf)
   return (
-    <Box flexDirection="column" flexGrow={1} gap="md">
-      {m.props.coach.isRevise && (
-        <Box
-          key="note"
-          flexDirection="row"
-          gap="sm"
-          minHeight={4}
-          paddingX="md"
-          paddingY="sm"
-          borderStyle="round"
-          borderColor="subtle"
-        >
-          <Text color={ACCENT}>▎</Text>
-          {isNoteShown && note !== null ? (
-            <Box flexDirection="column" flexGrow={1} gap="xs">
-              <Text weight="medium">{note.text}</Text>
-              {note.ask !== undefined && <Text italic>{note.ask}</Text>}
-              {note.fix !== undefined && (
-                <Text>
-                  <Text strikethrough dimColor>
-                    {text.slice(note.from, note.to)}
-                  </Text>
-                  <Text dimColor>{'  →  '}</Text>
-                  <Text color="success">{note.fix}</Text>
-                </Text>
-              )}
-              <Text size="caption" dimColor>
-                {hints(m)}
-              </Text>
-            </Box>
-          ) : (
-            <Text dimColor>Notes show here when you stop typing.</Text>
-          )}
+    <Box flexDirection="column" flexGrow={1}>
+      {panel.map((row, i) => (
+        <Box key={`panel-${i}`} flexDirection="row">
+          <Text color={ACCENT}>{i === panel.length - 1 ? '  ' : '▎ '}</Text>
+          <Text wrap="clip" {...PANEL_STYLES[row.style]}>
+            {row.text === '' ? ' ' : row.text}
+          </Text>
         </Box>
-      )}
-      <Box flexDirection="column" flexGrow={1}>
-        {shown.map((row, i) => {
-          const isHeading = text.startsWith('#', text.lastIndexOf('\n', row.start - 1) + 1)
-          return (
-            <Box key={`row-${m.top + i}`}>
-              <Text wrap="clip" {...(isHeading ? { size: 'heading', weight: 'semibold' } : {})}>
-                {row.cells.length === 0
-                  ? ' '
-                  : runs(row.cells).map(run =>
-                      run.style === 'caret' ? (
-                        <Text>
-                          <Text color={ACCENT} weight="bold">
-                            ▏
-                          </Text>
-                          <Text>{run.text}</Text>
-                        </Text>
-                      ) : (
-                        <Text {...RICH_STYLES[run.style]}>{run.text}</Text>
-                      ),
-                    )}
-              </Text>
-            </Box>
-          )
-        })}
-      </Box>
+      ))}
+      {shown.map((row, i) => {
+        const isHeading = text.startsWith('#', text.lastIndexOf('\n', row.start - 1) + 1)
+        const column = row.cells.findIndex(cell => cell.at === caret)
+        const isCaretHere = isCaretShown && column >= 0 && caretRow(m.rows, caret) === m.top + i
+        return (
+          <Box key={`row-${m.top + i}`}>
+            <Text wrap="clip" {...(isHeading ? { weight: 'semibold' } : {})}>
+              {row.cells.length === 0
+                ? ' '
+                : runs(row.cells).map(run => <Text {...RICH_STYLES[run.style]}>{run.text}</Text>)}
+            </Text>
+            {isCaretHere && (
+              <Box position="absolute" top={0} left={column - 0.08} width={0.16} height={1} backgroundColor={ACCENT} />
+            )}
+          </Box>
+        )
+      })}
     </Box>
   )
 }
@@ -528,9 +543,12 @@ const PANEL_ROWS = 4
 
 type PanelStyle = 'note' | 'ask' | 'fix' | 'hint' | 'rule'
 
-const panelRows = (m: Model, isNoteShown: boolean, columns: number): { text: string; style: PanelStyle }[] => {
+type PanelRow = { text: string; style: PanelStyle }
+
+// On the desktop an empty row closes the area in place of the line.
+const panelRows = (m: Model, isNoteShown: boolean, columns: number, isRich: boolean): PanelRow[] => {
   const note = m.coach.note
-  const rows: { text: string; style: PanelStyle }[] = []
+  const rows: PanelRow[] = []
   const add = (line: string, style: PanelStyle) => {
     for (const text of wrapText(line, columns)) rows.push({ text, style })
   }
@@ -542,8 +560,9 @@ const panelRows = (m: Model, isNoteShown: boolean, columns: number): { text: str
   } else {
     add('Notes show here when you stop typing.', 'hint')
   }
+  rows.splice(PANEL_ROWS)
   while (rows.length < PANEL_ROWS) rows.push({ text: '', style: 'hint' })
-  rows.push({ text: '─'.repeat(Math.max(8, columns)), style: 'rule' })
+  rows.push({ text: isRich ? '' : '─'.repeat(Math.max(8, columns)), style: 'rule' })
   return rows
 }
 

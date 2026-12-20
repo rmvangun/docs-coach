@@ -200,6 +200,16 @@ export const wordRight = (b: Buffer, isExtend: boolean): Buffer => {
   return moveTo(b, at, isExtend)
 }
 
+// Selects the word at `at`: the run of characters that are not space
+// around it.
+export const selectWord = (b: Buffer, at: number): Buffer => {
+  let from = Math.max(0, Math.min(b.text.length, at))
+  let to = from
+  while (from > 0 && !/\s/.test(b.text[from - 1] ?? '')) from--
+  while (to < b.text.length && !/\s/.test(b.text[to] ?? '')) to++
+  return { ...b, anchor: from, caret: to, goal: undefined, isJoinable: false }
+}
+
 export const selectAll = (b: Buffer): Buffer => ({
   ...b,
   anchor: 0,

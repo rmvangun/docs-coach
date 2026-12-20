@@ -4,10 +4,12 @@
 // plugin to do it.
 
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { markdown } from '@codemirror/lang-markdown'
+import { syntaxHighlighting } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
+import { codeColors, markdownLanguage } from './languages'
+import { preview, setTheme } from './preview'
 import { applyReview, type ReviewReply } from './review'
 import {
   acceptScaffold,
@@ -304,7 +306,9 @@ const start = async (): Promise<void> => {
         editRules(refuse),
         history(),
         drawSelection(),
-        markdown(),
+        markdownLanguage(),
+        syntaxHighlighting(codeColors),
+        preview,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([
@@ -352,8 +356,11 @@ const start = async (): Promise<void> => {
       ],
     }),
   })
+  const dark = window.matchMedia('(prefers-color-scheme: dark)')
+  const themeOf = (): 'light' | 'dark' => (dark.matches ? 'dark' : 'light')
+  dark.addEventListener('change', () => view.dispatch({ effects: setTheme.of(themeOf()) }))
   view.dispatch({
-    effects: [setScaffolds.of(state.scaffolds ?? []), setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions })],
+    effects: [setTheme.of(themeOf()), setScaffolds.of(state.scaffolds ?? []), setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions })],
   })
   byId('save').addEventListener('click', () => void saveFile())
   renderAll()

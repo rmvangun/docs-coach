@@ -15,6 +15,8 @@ await build({
   bundle: true,
   format: 'esm',
   platform: 'node',
+  // The page loads `mermaid` on demand. No check loads it.
+  external: ['mermaid'],
   outExtension: { '.js': '.mjs' },
   logLevel: 'warning',
 })

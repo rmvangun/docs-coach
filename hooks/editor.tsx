@@ -22,7 +22,10 @@ import { paragraphAt, sentences } from './lib/text'
 const TICK = 10
 const SAVE_AFTER = 500
 const POST_EVERY = 50
-const ACCENT = 'claude'
+const ACCENT = 'suggestion'
+// The widest text row on the desktop, in cells. A short row is easier
+// to read.
+const RICH_COLUMNS = 72
 
 type Model = {
   props: EditorProps
@@ -385,8 +388,10 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   const { buf, coach } = m
   const note = coach.note
   const isNoteShown = note !== null && (coach.mode === 'stop' || coach.mode === 'offer')
-  const columns = surface.columns > 0 ? surface.columns : 60
-  const panel = m.props.coach.isRevise ? panelRows(m, isNoteShown, columns) : []
+  const isRich = m.props.isRich
+  const width = surface.columns > 0 ? surface.columns : 60
+  const columns = isRich ? Math.min(width, RICH_COLUMNS) : width
+  const panel = m.props.coach.isRevise && !isRich ? panelRows(m, isNoteShown, columns) : []
   m.rows = layout({
     text: buf.text,
     caret: buf.caret,
@@ -405,6 +410,7 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   if (at >= m.top + height) m.top = at - height + 1
   m.top = Math.max(0, Math.min(m.top, Math.max(0, m.rows.length - height)))
   const shown = m.rows.slice(m.top, m.top + height)
+  if (isRich) return drawRich(m, surface, shown, isNoteShown)
   return (
     <Box flexDirection="column" flexGrow={1}>
       {panel.map((row, i) => (
@@ -429,6 +435,92 @@ const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
   )
 }
 
+// Draws the editor on the desktop: the note in a card above the text,
+// and the text in the body face, with a thin caret and headings in a
+// larger size.
+const drawRich = (
+  m: Model,
+  surface: ClientSurface<State>,
+  shown: readonly Row[],
+  isNoteShown: boolean,
+): RenderElement => {
+  const { Box, Text } = surface.elements
+  const text = m.buf.text
+  const note = m.coach.note
+  return (
+    <Box flexDirection="column" flexGrow={1} gap="md">
+      {m.props.coach.isRevise && (
+        <Box
+          key="note"
+          flexDirection="row"
+          gap="sm"
+          minHeight={4}
+          paddingX="md"
+          paddingY="sm"
+          borderStyle="round"
+          borderColor="subtle"
+        >
+          <Text color={ACCENT}>▎</Text>
+          {isNoteShown && note !== null ? (
+            <Box flexDirection="column" flexGrow={1} gap="xs">
+              <Text weight="medium">{note.text}</Text>
+              {note.ask !== undefined && <Text italic>{note.ask}</Text>}
+              {note.fix !== undefined && (
+                <Text>
+                  <Text strikethrough dimColor>
+                    {text.slice(note.from, note.to)}
+                  </Text>
+                  <Text dimColor>{'  →  '}</Text>
+                  <Text color="success">{note.fix}</Text>
+                </Text>
+              )}
+              <Text size="caption" dimColor>
+                {hints(m)}
+              </Text>
+            </Box>
+          ) : (
+            <Text dimColor>Notes show here when you stop typing.</Text>
+          )}
+        </Box>
+      )}
+      <Box flexDirection="column" flexGrow={1}>
+        {shown.map((row, i) => {
+          const isHeading = text.startsWith('#', text.lastIndexOf('\n', row.start - 1) + 1)
+          return (
+            <Box key={`row-${m.top + i}`}>
+              <Text wrap="clip" {...(isHeading ? { size: 'heading', weight: 'semibold' } : {})}>
+                {row.cells.length === 0
+                  ? ' '
+                  : runs(row.cells).map(run =>
+                      run.style === 'caret' ? (
+                        <Text>
+                          <Text color={ACCENT} weight="bold">
+                            ▏
+                          </Text>
+                          <Text>{run.text}</Text>
+                        </Text>
+                      ) : (
+                        <Text {...RICH_STYLES[run.style]}>{run.text}</Text>
+                      ),
+                    )}
+              </Text>
+            </Box>
+          )
+        })}
+      </Box>
+    </Box>
+  )
+}
+
+const RICH_STYLES: Record<Style, Record<string, unknown>> = {
+  text: {},
+  faint: { dimColor: true },
+  caret: {},
+  mark: { color: ACCENT, underline: true },
+  cut: { strikethrough: true, dimColor: true },
+  select: { backgroundColor: 'subtle' },
+}
+
 // The rows that the note area above the text has in the revise mode. It
 // has the same height for every note that fits in it, so the text below
 // does not move when a note comes or goes. A line closes it.
@@ -445,7 +537,7 @@ const panelRows = (m: Model, isNoteShown: boolean, columns: number): { text: str
   if (isNoteShown && note !== null) {
     add(note.text, 'note')
     if (note.ask !== undefined) add(note.ask, 'ask')
-    if (note.fix !== undefined) add(`Replace "${note.quote ?? ''}" with "${note.fix}".`, 'fix')
+    if (note.fix !== undefined) add(`Replace "${m.buf.text.slice(note.from, note.to)}" with "${note.fix}".`, 'fix')
     add(hints(m), 'hint')
   } else {
     add('Notes show here when you stop typing.', 'hint')

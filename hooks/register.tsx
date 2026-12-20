@@ -15,6 +15,9 @@ import { findQuote, joinSections, splitSections } from './lib/text'
 
 const PANE = 'writing-coach'
 const TITLE = 'Writing Coach'
+// The accent color: the theme's suggestion color, so it suits light and
+// dark themes.
+const ACCENT = 'suggestion'
 const TOOL = 'write_open'
 const TOOL_NAME = 'mcp__writing-coach__write_open'
 const DRAFTS = 'writing-coach/drafts'
@@ -189,6 +192,7 @@ export const register: Register = on => {
       ack: open.ack,
       trace: tracing.isOn,
       isWindowed: e.surface === 'terminal',
+      isRich: e.surface !== 'terminal',
     }
     const Client = 'Client' in elements ? elements.Client : undefined
     // On the terminal a click gives the editor the keys, but only the
@@ -196,6 +200,47 @@ export const register: Register = on => {
     const isTerminal = e.surface === 'terminal'
     const isMainScreen = isTerminal && e.viewport?.isFullscreen === false
     const isClickNeeded = isTerminal && !isMainScreen && e.props.placement !== 'full'
+    if (!isTerminal) {
+      return (
+        <Box flexDirection="column" flexGrow={1} padding="md" gap="md">
+          <Box flexDirection="row" alignItems="center" gap="sm">
+            <Text weight="semibold">{name}</Text>
+            {section.heading !== '' && <Text dimColor>{`·  ${section.heading}`}</Text>}
+            <Box flexGrow={1} />
+            <Text size="caption" dimColor>
+              {open.mode === 'ask' ? 'Questions' : 'Notes'}
+            </Text>
+          </Box>
+          {open.sections.length > 1 && (
+            <Box flexDirection="row" flexWrap="wrap" columnGap="md">
+              {open.sections.map((one, i) => (
+                <Text size="footnote" weight={i === open.current ? 'semibold' : 'regular'} dimColor={i !== open.current}>
+                  {one.heading || '(top)'}
+                </Text>
+              ))}
+            </Box>
+          )}
+          {open.mode === 'ask' && (
+            <Box flexDirection="row" gap="sm" alignItems="flex-start">
+              <Text size="heading" color={ACCENT}>
+                ▎
+              </Text>
+              <Text size="heading">{open.question ?? 'The coach reads the section…'}</Text>
+            </Box>
+          )}
+          <Box flexDirection="column" flexGrow={1} paddingX="lg" paddingY="md" borderStyle="round" borderColor="subtle">
+            {Client !== undefined ? (
+              <Client key="editor" module="./editor.tsx" props={props} flexGrow={1} autoFocus />
+            ) : (
+              <Text>{section.body}</Text>
+            )}
+          </Box>
+          <Text size="caption" dimColor>
+            {hint(open, false)}
+          </Text>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column" flexGrow={1}>
         <Box>
@@ -219,7 +264,7 @@ export const register: Register = on => {
         </Box>
         {open.mode === 'ask' && (
           <Box>
-            <Text bold color="claude">
+            <Text bold color={ACCENT}>
               {open.question ?? 'The coach reads the section…'}
             </Text>
           </Box>

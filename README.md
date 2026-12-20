@@ -44,7 +44,8 @@ you so.
 
 Press `ctrl+r` to go to the revise mode. Each time you stop typing, the
 model gives one note on the text. The note shows in an area above the
-text when you stop typing, and stays while you type. The words of the
+text when you stop typing, and stays while you type. In the desktop
+app the note is in a card, and the text is in the body face. The words of the
 note are underlined in the accent color. A note can offer a fix. Then
 the words that the fix replaces have a line through them, and the area
 shows the fix. Only `ctrl+a` applies the fix, and only while the note

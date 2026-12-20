@@ -125,6 +125,49 @@ describe('the note', () => {
   }
 })
 
+describe('the look', () => {
+  // Gives true when some Text element in the tree has the prop `name`.
+  const hasProp = (tree: unknown, name: string): boolean => {
+    const walk = (node: unknown): boolean => {
+      if (typeof node !== 'object' || node === null) return false
+      const element = node as Tree
+      if (element.type === 'Text' && element.props?.[name] === true) return true
+      return childrenOf(element).some(walk)
+    }
+    return walk(tree)
+  }
+
+  const body = '## Install\n\nRun the installer. Then open it.'
+  const note: Note = { id: 'n1', from: body.indexOf('Run'), to: body.indexOf('.') + 1, text: 'Say which installer.' }
+
+  test('on the desktop the text is in the body face with a thin caret and the note in a card', async ($, on) => {
+    engine(on, draftOf(body, note))
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.resize({ columns: 70, rows: 14, in: 'editor' })
+    await ui.advance(20)
+    const drawn = await ui.drawn({ in: 'editor' })
+    expect(hasProp(drawn, 'mono')).toBe(false)
+    expect(hasProp(drawn, 'inverse')).toBe(false)
+    expect(shown(drawn)).toContain('▏')
+    expect(shown(drawn)).toContain(note.text)
+    expect(shown(drawn)).not.toContain('───')
+    await ui.unmount()
+  })
+
+  test('on the terminal the text is a grid of cells with a block caret', async ($, on) => {
+    engine(on, draftOf(body, note))
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.resize({ columns: 70, rows: 14, in: 'editor' })
+    await ui.advance(20)
+    const drawn = await ui.drawn({ in: 'editor' })
+    expect(hasProp(drawn, 'mono')).toBe(true)
+    expect(hasProp(drawn, 'inverse')).toBe(true)
+    expect(shown(drawn)).not.toContain('▏')
+    expect(shown(drawn)).toContain(note.text)
+    await ui.unmount()
+  })
+})
+
 describe('the editor keys', () => {
   // Gives true when a Text element with `strikethrough` draws `words`.
   const isStruck = (tree: unknown, words: string): boolean => {

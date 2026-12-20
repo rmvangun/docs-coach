@@ -49,6 +49,9 @@ export type EditorProps = {
   // scrolls to keep the caret in view. The terminal sets it. On another
   // surface the editor draws all rows and the pane scrolls.
   isWindowed: boolean
+  // When true, the editor draws in the desktop look: the body face, a thin
+  // caret, and the note in a card. Otherwise it draws a grid of cells.
+  isRich: boolean
 }
 
 export type EditorEvent =

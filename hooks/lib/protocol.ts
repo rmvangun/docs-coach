@@ -9,7 +9,6 @@ import type { Note } from './coach'
 export type KeyMap = {
   accept: string
   dismiss: string
-  go: string
   undo: string
   redo: string
   next: string
@@ -24,7 +23,6 @@ export type KeyMap = {
 export const KEYS: KeyMap = {
   accept: 'ctrl+a',
   dismiss: 'ctrl+n',
-  go: 'ctrl+g',
   undo: 'ctrl+u meta+z',
   redo: 'ctrl+y meta+shift+z',
   next: 'pagedown',

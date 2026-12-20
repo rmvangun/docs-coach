@@ -46,15 +46,16 @@ Press `ctrl+r` to go to the revise mode. Each time you stop typing, the
 model gives one note on the text. The coach caret in the accent color
 reads to the note. A note can offer a fix. The pane shows the words
 that the fix replaces with a line through them, and the fix after them.
-Only `ctrl+a` applies the fix, and only while the note shows it. Press
+Only `ctrl+a` applies the fix, and only while the note shows it. A note
+can also ask a question. Then `ctrl+a` opens a line for your answer
+after the sentence. Press
 `ctrl+r` again to go back to questions.
 
 | Key | Action |
 | --- | --- |
 | `ctrl+r` | Change between questions and notes |
 | `ctrl+n` | Skip the question, or dismiss the note |
-| `ctrl+a` | Accept the fix that the note gives |
-| `ctrl+g` | Go to the line that the note opens for your answer |
+| `ctrl+a` | Accept the fix that the note gives. When the note asks a question, open a line for your answer. |
 | `ctrl+u`, `ctrl+y` | Undo, redo. On the desktop, `cmd+z` and `cmd+shift+z` also work. |
 | `pageup`, `pagedown` | Go to the previous or next section |
 

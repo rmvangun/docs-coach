@@ -12,8 +12,8 @@ export type Note = {
   text: string
   // Replacement text for the span. The accept key applies it.
   fix?: string
-  // A question that asks Ryan to write more. The go key opens a line for
-  // the answer after the sentence.
+  // A question that asks Ryan to write more. When the note has no fix,
+  // the accept key opens a line for the answer after the sentence.
   ask?: string
 }
 

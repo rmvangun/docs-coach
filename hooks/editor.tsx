@@ -244,7 +244,7 @@ const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
 
 type Command = keyof EditorProps['keys']
 
-const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'next', 'previous', 'mode']
+const COMMANDS: Command[] = ['accept', 'dismiss', 'undo', 'redo', 'next', 'previous', 'mode']
 
 const commandOf = (m: Model, e: ClientKeyEvent): Command | undefined =>
   COMMANDS.find(name => matches(m.props.keys[name], e))
@@ -277,17 +277,17 @@ const runCommand = (m: Model, command: Command): { isChanged: boolean; did: stri
       m.coach = C.finishNote(m.coach, m.buf.text)
       return done(true, 'dismissed')
     }
+    // The accept key applies the fix of the note. When the note has no
+    // fix and asks a question, the key opens a line for the answer.
     case 'accept': {
       if (note === null || !isShown) return done(false, noNote)
-      if (note.fix === undefined) return done(false, 'the note has no fix')
-      queue(m, { type: 'note', note: note.id, action: 'accept' })
-      const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
-      m.coach = C.finishNote(m.coach, buf.text)
-      return done(edit(m, buf), 'applied')
-    }
-    case 'go': {
-      if (note === null || !isShown) return done(false, noNote)
-      if (note.ask === undefined) return done(false, 'the note has no question')
+      if (note.fix !== undefined) {
+        queue(m, { type: 'note', note: note.id, action: 'accept' })
+        const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
+        m.coach = C.finishNote(m.coach, buf.text)
+        return done(edit(m, buf), 'applied')
+      }
+      if (note.ask === undefined) return done(false, 'the note has no fix and no question')
       queue(m, { type: 'note', note: note.id, action: 'go' })
       const end = sentences(m.buf.text).find(s => s.end >= note.to)?.end ?? m.buf.text.length
       const moved = B.moveTo(m.buf, end, false)
@@ -429,8 +429,10 @@ const hints = (m: Model): string => {
   const note = m.coach.note
   const parts: string[] = []
   const keys = m.props.keys
-  if (m.coach.mode === 'offer' && note?.fix !== undefined) parts.push(`${keyLabel(keys.accept)} accept`)
-  if (m.coach.mode === 'offer' && note?.ask !== undefined) parts.push(`${keyLabel(keys.go)} answer`)
+  if (m.coach.mode === 'offer' && note !== null) {
+    const action = note.fix !== undefined ? 'accept' : 'answer'
+    parts.push(`${keyLabel(keys.accept)} ${action}`)
+  }
   parts.push(`${keyLabel(keys.dismiss)} dismiss`)
   return parts.join('   ')
 }

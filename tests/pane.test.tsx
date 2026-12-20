@@ -216,6 +216,38 @@ describe('the editor keys', () => {
       expect(drawn).not.toContain('really')
       await ui.unmount()
     })
+
+    test(`ctrl+a opens a line for the answer to the question of a note (${surface})`, async ($, on) => {
+      const body = 'It uses Docker, Terraform, and Windsor. Then it runs. '
+      const quote = 'Terraform, and Windsor'
+      const from = body.indexOf(quote)
+      const note: Note = {
+        id: 'n1',
+        from,
+        to: from + quote.length,
+        quote,
+        text: 'Readers may not know Windsor.',
+        ask: 'Where do readers get Windsor?',
+      }
+      engine(on, draftOf(body, note))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.setMotionReduced(true)
+      await ui.resize({ columns: 70, rows: 12, in: 'editor' })
+      await ui.advance(20)
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('ctrl+a answer')
+      await ui.key({ key: 'a', ctrl: true })
+      await ui.advance(120)
+      for (const key of 'Get') {
+        await ui.key({ key })
+        await ui.advance(120)
+      }
+      const drawn = shown(await ui.drawn({ in: 'editor' }))
+      expect(drawn).toContain('Windsor.')
+      expect(drawn).toContain('Get')
+      expect(drawn.indexOf('Get')).toBeGreaterThan(drawn.indexOf('Windsor.'))
+      expect(drawn.indexOf('Get')).toBeLessThan(drawn.indexOf('Then'))
+      await ui.unmount()
+    })
   }
 })
 

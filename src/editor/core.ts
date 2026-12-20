@@ -3,12 +3,18 @@
 // the real CodeMirror state and history.
 //
 // - A filter refuses each change that the person did not type, except the
-//   two that the plugin may make: the scaffold that the person accepted,
-//   and a link.
+//   three that the plugin may make on the accept key, each after the
+//   person saw it as a ghost: a scaffold, a rephrase of one sentence, and
+//   a link.
 // - The ghost block shows the section header, the Mermaid diagram, and the
 //   code that the repository holds. It is not in the text until the person accepts it.
 // - The notes sit in the margin of the sentence they are about. An edit of
-//   that sentence removes the note.
+//   that sentence removes the note. A note about a long sentence may come
+//   with a rephrase, which shows as a ghost block under the sentence.
+// - A link suggestion shows as the brackets and the URL around the
+//   person's own words. It adds markup and no words.
+// - When the person starts a new paragraph, the open question shows on the
+//   blank line. It is a display only and is never part of the text.
 
 import { isolateHistory } from '@codemirror/commands'
 import {
@@ -22,9 +28,10 @@ import {
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 
 import { ghostDom, themeField } from './preview'
-import { linkEdits, type Edit } from '../../lib/links'
-import { addNote, dismissNote, stepNotes, type Delta } from '../../lib/notes'
-import { classifyEdit } from '../../lib/rules'
+import { LINK_MAX, linkEdits, type Edit } from '../../lib/links'
+import { addNote, dismissNote, isEdited, mapPos, stepNotes, type Delta } from '../../lib/notes'
+import { classifyEdit, type Offered } from '../../lib/rules'
+import { paragraphAt } from '../../lib/text'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
 import type { Theme } from './diagram'
@@ -32,8 +39,11 @@ import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
 // ---- the marks of the plugin's own changes ------------------------------
 
-export type Mark = 'scaffold' | 'link' | 'load'
+export type Mark = 'scaffold' | 'rephrase' | 'link' | 'load'
 export const markOf = Annotation.define<Mark>()
+
+// The id of the suggestion that a marked change accepts.
+export const offerOf = Annotation.define<string>()
 
 // ---- the model: the brief and the state of its topics -------------------
 
@@ -95,14 +105,18 @@ export const ghostOf = (state: EditorState): Ghost | undefined => {
   return offer === undefined ? undefined : { offer, text: offerText(offer, doc) }
 }
 
-// True after the person clicked the ghost block once.
-export const selectGhost = StateEffect.define<boolean>()
+// The id of the ghost that the person clicked once, or undefined. The id is
+// `scaffold`, `rephrase:<note id>`.
+export const SCAFFOLD_ID = 'scaffold'
+export const rephraseId = (noteId: string): string => `rephrase:${noteId}`
 
-export const ghostSelected = StateField.define<boolean>({
-  create: () => false,
-  update(isSelected, tr) {
+export const selectGhost = StateEffect.define<string | undefined>()
+
+export const ghostSelected = StateField.define<string | undefined>({
+  create: () => undefined,
+  update(selected, tr) {
     for (const effect of tr.effects) if (effect.is(selectGhost)) return effect.value
-    return tr.docChanged ? false : isSelected
+    return tr.docChanged ? undefined : selected
   },
 })
 
@@ -122,6 +136,7 @@ class GhostWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const box = document.createElement('div')
     box.className = this.isSelected ? 'ghost ghost-selected' : 'ghost'
+    box.dataset.ghost = SCAFFOLD_ID
     box.setAttribute('role', 'button')
     box.setAttribute('aria-label', 'Suggested block from the repository. Press Tab to add it.')
     const code = ghostDom(this.text, this.theme, () => view.requestMeasure())
@@ -146,7 +161,7 @@ export const ghostDecorations = StateField.define<DecorationSet>({
 const buildGhost = (state: EditorState): DecorationSet => {
   const ghost = ghostOf(state)
   if (ghost === undefined) return Decoration.none
-  const widget = new GhostWidget(ghost.text, state.field(ghostSelected), state.field(themeField, false) ?? 'light')
+  const widget = new GhostWidget(ghost.text, state.field(ghostSelected) === SCAFFOLD_ID, state.field(themeField, false) ?? 'light')
   return Decoration.set([Decoration.widget({ widget, block: true, side: 1 }).range(state.doc.length)])
 }
 
@@ -171,12 +186,155 @@ export const acceptScaffold = (view: EditorView): boolean => {
   return true
 }
 
-// Gives the transaction that turns `from`..`to` into a link, as one step
-// that one undo removes.
-export const linkSpec = (from: number, to: number, url: string): TransactionSpec => ({
-  changes: linkEdits(from, to, url),
-  annotations: [markOf.of('link'), isolateHistory.of('full')],
+// ---- the rephrase ghost --------------------------------------------------
+
+// Gives the note with a rephrase whose id is `id`.
+export const rephraseOf = (state: EditorState, noteId: string): Note | undefined =>
+  state.field(notesField).find(one => one.id === noteId && one.rephrase !== undefined)
+
+// Gives the transaction that replaces the sentence of `note` with its
+// rephrase, as one step that one undo removes.
+export const rephraseSpec = (note: Note): TransactionSpec | undefined => {
+  if (note.rephrase === undefined) return undefined
+  return {
+    changes: { from: note.from, to: note.to, insert: note.rephrase },
+    selection: { anchor: note.from + note.rephrase.length },
+    annotations: [markOf.of('rephrase'), offerOf.of(note.id), Transaction.userEvent.of('input.rephrase'), isolateHistory.of('full')],
+    scrollIntoView: true,
+  }
+}
+
+class RephraseWidget extends WidgetType {
+  constructor(
+    readonly id: string,
+    readonly text: string,
+    readonly isSelected: boolean,
+  ) {
+    super()
+  }
+
+  eq(other: RephraseWidget): boolean {
+    return other.id === this.id && other.text === this.text && other.isSelected === this.isSelected
+  }
+
+  toDOM(): HTMLElement {
+    const box = document.createElement('div')
+    box.className = this.isSelected ? 'ghost ghost-rephrase ghost-selected' : 'ghost ghost-rephrase'
+    box.dataset.ghost = rephraseId(this.id)
+    box.setAttribute('role', 'button')
+    box.setAttribute('aria-label', `Suggested rephrase of the sentence above: ${this.text} Press Tab to use it.`)
+    const label = document.createElement('div')
+    label.className = 'ghost-label'
+    label.textContent = 'A rephrase of the sentence above'
+    const body = document.createElement('div')
+    body.className = 'wc-ghost-text'
+    body.textContent = this.text
+    const hint = document.createElement('div')
+    hint.className = 'ghost-hint'
+    hint.textContent = this.isSelected
+      ? 'Press Tab or click again to replace the sentence.'
+      : 'Click to select, or press Tab with the cursor in this paragraph.'
+    box.append(label, body, hint)
+    return box
+  }
+
+  ignoreEvent(): boolean {
+    return false
+  }
+}
+
+// ---- the link suggestions ------------------------------------------------
+
+// A suggestion to turn `from`..`to`, words of the person, into a link.
+export type LinkSuggestion = { id: string; from: number; to: number; url: string }
+
+export const addLinkEffect = StateEffect.define<LinkSuggestion>()
+export const dismissLinkEffect = StateEffect.define<string>()
+
+export const linksField = StateField.define<LinkSuggestion[]>({
+  create: () => [],
+  update(list, tr) {
+    let next = list
+    if (tr.docChanged) {
+      const deltas = deltasOf(tr)
+      next = next
+        .filter(one => !isEdited(one.from, one.to, deltas))
+        .map(one => ({ ...one, from: mapPos(one.from, deltas), to: mapPos(one.to, deltas) }))
+    }
+    for (const effect of tr.effects) {
+      if (effect.is(addLinkEffect)) {
+        const one = effect.value
+        const isTaken = next.some(other => other.id === one.id || (other.from < one.to && other.to > one.from))
+        if (!isTaken) next = [...next, one].slice(-LINK_MAX)
+      }
+      if (effect.is(dismissLinkEffect)) next = next.filter(one => one.id !== effect.value)
+    }
+    return next
+  },
+  provide: field =>
+    EditorView.decorations.from(field, list =>
+      Decoration.set(
+        list.map(one => Decoration.mark({ class: 'cm-link-ghost', attributes: { 'data-url': one.url, 'data-link': one.id } }).range(one.from, one.to)),
+        true,
+      ),
+    ),
 })
+
+// Gives the transaction that turns the words of `link` into a Markdown
+// link, as one step that one undo removes.
+export const linkSpec = (link: LinkSuggestion): TransactionSpec => ({
+  changes: linkEdits(link.from, link.to, link.url),
+  annotations: [markOf.of('link'), offerOf.of(link.id), isolateHistory.of('full')],
+})
+
+// ---- the accept key ------------------------------------------------------
+
+// Gives the transaction that the accept key makes now, or undefined. The
+// ghost that the person clicked comes first. Then a rephrase of the paragraph
+// that holds the caret, then a link on the words that hold the caret, then
+// the scaffold when the caret is at the end of the draft.
+export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
+  const selected = state.field(ghostSelected)
+  const head = state.selection.main.head
+  if (selected === SCAFFOLD_ID) return scaffoldSpec(state)
+  if (selected?.startsWith('rephrase:') === true) {
+    const note = rephraseOf(state, selected.slice('rephrase:'.length))
+    return note === undefined ? undefined : rephraseSpec(note)
+  }
+  const doc = state.doc.toString()
+  for (const note of state.field(notesField)) {
+    if (note.rephrase === undefined) continue
+    const range = paragraphAt(doc, note.from)
+    if (head >= range.start && head <= range.end) return rephraseSpec(note)
+  }
+  const link = state.field(linksField).find(one => head >= one.from && head <= one.to)
+  if (link !== undefined) return linkSpec(link)
+  if (head === state.doc.length) return scaffoldSpec(state)
+  return undefined
+}
+
+export const accept = (view: EditorView): boolean => {
+  const spec = acceptSpec(view.state)
+  if (spec === undefined) return false
+  view.dispatch(spec)
+  return true
+}
+
+// Accepts the ghost with `id`, for a click on it.
+export const acceptGhost = (view: EditorView, id: string): boolean => {
+  const spec =
+    id === SCAFFOLD_ID
+      ? scaffoldSpec(view.state)
+      : id.startsWith('rephrase:')
+        ? (() => {
+            const note = rephraseOf(view.state, id.slice('rephrase:'.length))
+            return note === undefined ? undefined : rephraseSpec(note)
+          })()
+        : undefined
+  if (spec === undefined) return false
+  view.dispatch(spec)
+  return true
+}
 
 // ---- the filter ----------------------------------------------------------
 
@@ -195,8 +353,7 @@ export const editRules = (onRefuse: Refuse) =>
   EditorState.transactionFilter.of(tr => {
     if (!tr.docChanged) return tr
     const mark = tr.annotation(markOf)
-    const needsBefore = mark === 'scaffold' || mark === 'link'
-    const offered = mark === 'scaffold' ? ghostOf(tr.startState)?.text : undefined
+    const needsBefore = mark === 'scaffold' || mark === 'rephrase' || mark === 'link'
     const verdict = classifyEdit(
       {
         event: tr.annotation(Transaction.userEvent),
@@ -204,12 +361,29 @@ export const editRules = (onRefuse: Refuse) =>
         edits: editsOf(tr),
         before: needsBefore ? tr.startState.doc.toString() : '',
       },
-      offered,
+      mark === undefined ? undefined : offeredFor(tr.startState, mark, tr.annotation(offerOf)),
     )
     if (verdict.isAllowed) return tr
     onRefuse(verdict.reason)
     return []
   })
+
+// Gives what the editor offers for a marked change, as the edit rules read it.
+const offeredFor = (state: EditorState, mark: Mark, id: string | undefined): Offered | undefined => {
+  if (mark === 'scaffold') {
+    const text = ghostOf(state)?.text
+    return text === undefined ? undefined : { kind: 'scaffold', text }
+  }
+  if (mark === 'rephrase') {
+    const note = id === undefined ? undefined : rephraseOf(state, id)
+    return note?.rephrase === undefined ? undefined : { kind: 'rephrase', from: note.from, to: note.to, text: note.rephrase }
+  }
+  if (mark === 'link') {
+    const link = state.field(linksField).find(one => one.id === id)
+    return link === undefined ? undefined : { kind: 'link', from: link.from, to: link.to, url: link.url }
+  }
+  return undefined
+}
 
 // ---- the notes -----------------------------------------------------------
 
@@ -234,7 +408,7 @@ export const notesField = StateField.define<Note[]>({
     }
     return next
   },
-  provide: field =>
+  provide: field => [
     EditorView.decorations.from(field, notes =>
       Decoration.set(
         notes
@@ -243,4 +417,64 @@ export const notesField = StateField.define<Note[]>({
         true,
       ),
     ),
+    EditorView.decorations.compute([field, ghostSelected], state => {
+      const selected = state.field(ghostSelected)
+      return Decoration.set(
+        state.field(field)
+          .filter(note => note.rephrase !== undefined)
+          .map(note =>
+            Decoration.widget({
+              widget: new RephraseWidget(note.id, note.rephrase ?? '', selected === rephraseId(note.id)),
+              block: true,
+              side: 1,
+            }).range(state.doc.lineAt(Math.min(note.to, state.doc.length)).to),
+          ),
+        true,
+      )
+    }),
+  ],
+})
+
+// ---- the question on a new paragraph -------------------------------------
+
+class AskWidget extends WidgetType {
+  constructor(readonly text: string) {
+    super()
+  }
+
+  eq(other: AskWidget): boolean {
+    return other.text === this.text
+  }
+
+  toDOM(): HTMLElement {
+    const node = document.createElement('span')
+    node.className = 'cm-ask'
+    node.setAttribute('aria-hidden', 'true')
+    node.textContent = this.text
+    return node
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+// True when the caret is on a blank line that follows a blank line: the
+// person started a new paragraph.
+export const isNewParagraph = (state: EditorState): boolean => {
+  const { head, empty } = state.selection.main
+  if (!empty || head < 2) return false
+  return state.doc.lineAt(head).length === 0 && state.doc.sliceString(head - 2, head) === '\n\n'
+}
+
+export const askDecorations = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (old, tr) => {
+    if (!tr.docChanged && !tr.selection && tr.effects.length === 0) return old
+    if (!isNewParagraph(tr.state)) return Decoration.none
+    const question = questionOf(tr.state)
+    if (question === undefined) return Decoration.none
+    return Decoration.set([Decoration.widget({ widget: new AskWidget(question.text), side: 1 }).range(tr.state.selection.main.head)])
+  },
+  provide: field => EditorView.decorations.from(field),
 })

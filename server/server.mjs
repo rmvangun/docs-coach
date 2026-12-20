@@ -8,12 +8,83 @@ import os from "node:os";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
 
+// lib/text.ts
+var wordsOf = (text) => text.split(/\s+/).filter(Boolean);
+var SCAFFOLD_MARK = "[inserted block]";
+var withoutScaffolds = (text, scaffolds) => {
+  let result = text;
+  for (const scaffold of scaffolds) {
+    if (scaffold.trim() === "") continue;
+    const at = result.indexOf(scaffold);
+    if (at >= 0) result = `${result.slice(0, at)}
+${SCAFFOLD_MARK}
+${result.slice(at + scaffold.length)}`;
+  }
+  return result;
+};
+var proseOf = (text) => {
+  let fence;
+  return text.split("\n").map((line) => {
+    const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1];
+    if (fence !== void 0) {
+      if (mark !== void 0 && mark[0] === fence[0] && mark.length >= fence.length) fence = void 0;
+      return line;
+    }
+    if (mark !== void 0) {
+      fence = mark;
+      return line;
+    }
+    return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? "" : line;
+  }).join("\n");
+};
+
+// lib/links.ts
+var LINK_WORDS = 6;
+var LINK_MAX = 5;
+var isUrl = (url) => /^https?:\/\/[^\s()<>]+$/.test(url);
+var isLocalPath = (path3) => /^[\w.@-][\w./@-]*$/.test(path3) && !path3.split("/").includes("..") && !path3.includes("//");
+var isAnchor = (url) => /^#[a-z0-9][a-z0-9-]*$/.test(url);
+var isLinkTarget = (url) => isUrl(url) || isLocalPath(url) || isAnchor(url);
+var headingSlug = (heading) => heading.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
+var headingsOf = (doc) => {
+  const found = [];
+  let fence;
+  for (const line of doc.split("\n")) {
+    const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1];
+    if (mark !== void 0) {
+      if (fence === void 0) fence = mark;
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = void 0;
+      continue;
+    }
+    if (fence !== void 0) continue;
+    const text = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line)?.[1];
+    if (text !== void 0 && headingSlug(text) !== "") found.push({ text, slug: headingSlug(text) });
+  }
+  return found;
+};
+var readLinks = (value, max = LINK_MAX) => {
+  if (!Array.isArray(value)) return [];
+  const found = [];
+  for (const one of value.slice(0, max)) {
+    if (typeof one !== "object" || one === null) continue;
+    const { text, url } = one;
+    if (typeof text !== "string" || typeof url !== "string") continue;
+    const words = wordsOf(text);
+    if (text.trim() !== text || words.length === 0 || words.length > LINK_WORDS || text.includes("\n")) continue;
+    if (!isLinkTarget(url)) continue;
+    if (found.some((other) => other.text === text)) continue;
+    found.push({ text, url });
+  }
+  return found;
+};
+
 // lib/template.ts
 var MAX_TEMPLATE_HEADINGS = 40;
 
 // lib/brief.ts
 var MAX_TOPICS = 12;
 var MAX_FACTS = 6;
+var MAX_KNOWN_LINKS = 40;
 var MAX_CODE_LINES = 40;
 var MAX_CODE_CHARS = 2e3;
 var DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|sankey-beta|xychart-beta|block-beta|architecture-beta)\b/;
@@ -30,6 +101,15 @@ var parseBrief = (input) => {
     const checked = parseTemplate(input.template);
     if (typeof checked === "string") return bad(checked);
     template = checked;
+  }
+  let links;
+  if (input.links !== void 0) {
+    if (!Array.isArray(input.links) || input.links.length > MAX_KNOWN_LINKS) {
+      return bad(`\`brief.links\` must be a list of at most ${MAX_KNOWN_LINKS} entries.`);
+    }
+    const read = readLinks(input.links, MAX_KNOWN_LINKS).filter((one) => isUrl(one.url));
+    if (read.length !== input.links.length) return bad("`brief.links` must hold `text` (1 to 6 words) and an `https` `url`.");
+    links = read;
   }
   if (input.topics.length === 0) return bad("`brief.topics` is empty.");
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`);
@@ -90,7 +170,10 @@ var parseBrief = (input) => {
     topics.push(found);
   }
   if (template !== void 0 && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b));
-  return { isValid: true, brief: template === void 0 ? { topics } : { topics, template } };
+  const brief = { topics };
+  if (template !== void 0) brief.template = template;
+  if (links !== void 0 && links.length > 0) brief.links = links;
+  return { isValid: true, brief };
 };
 var placeOf = (template, topic) => {
   const at = topic.heading === void 0 ? -1 : template.headings.indexOf(topic.heading);
@@ -136,35 +219,6 @@ var parseCode = (value) => {
 };
 var hasHeading = (doc, heading) => doc.split("\n").some((line) => line.trim() === heading.trim());
 
-// lib/text.ts
-var SCAFFOLD_MARK = "[inserted block]";
-var withoutScaffolds = (text, scaffolds) => {
-  let result = text;
-  for (const scaffold of scaffolds) {
-    if (scaffold.trim() === "") continue;
-    const at = result.indexOf(scaffold);
-    if (at >= 0) result = `${result.slice(0, at)}
-${SCAFFOLD_MARK}
-${result.slice(at + scaffold.length)}`;
-  }
-  return result;
-};
-var proseOf = (text) => {
-  let fence;
-  return text.split("\n").map((line) => {
-    const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1];
-    if (fence !== void 0) {
-      if (mark !== void 0 && mark[0] === fence[0] && mark.length >= fence.length) fence = void 0;
-      return line;
-    }
-    if (mark !== void 0) {
-      fence = mark;
-      return line;
-    }
-    return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? "" : line;
-  }).join("\n");
-};
-
 // lib/coverage.ts
 var initStatuses = (brief, old = []) => brief.topics.map((topic) => {
   const before = old.find((one) => one.id === topic.id);
@@ -200,7 +254,7 @@ var setSkipped = (statuses, id, skipped) => statuses.map((status) => status.id =
 
 // lib/notes.ts
 var MAX_VISIBLE = 2;
-var GATE = { minGapMs: 2e4, windowMs: 10 * 6e4, maxPerWindow: 6 };
+var GATE = { minGapMs: 8e3, windowMs: 10 * 6e4, maxPerWindow: 10 };
 var NoteGate = class {
   constructor(options = GATE) {
     this.options = options;
@@ -208,9 +262,9 @@ var NoteGate = class {
   options;
   times = [];
   busy = false;
-  canAsk(now, visible) {
+  canAsk(now) {
     this.times = this.times.filter((t) => now - t < this.options.windowMs);
-    if (this.busy || visible >= MAX_VISIBLE) return false;
+    if (this.busy) return false;
     const last = this.times[this.times.length - 1];
     if (last !== void 0 && now - last < this.options.minGapMs) return false;
     return this.times.length < this.options.maxPerWindow;
@@ -278,6 +332,8 @@ var CHUNKS = /* @__PURE__ */ new Map([
 var BODY_MAX = 3e6;
 var COVER_PAUSE_MS = 3e3;
 var COVER_GAP_MS = 8e3;
+var COVER_URGENT_MS = 1e3;
+var COVER_URGENT_GAP_MS = 3e3;
 var COVER_MIN_CHARS = 20;
 var WAIT_MODEL_MS = 7e4;
 var WAIT_SAVE_MS = 15e3;
@@ -379,9 +435,11 @@ var stateOf = (doc) => ({
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash
 });
 var errorText = (error) => error instanceof Error ? error.message : "The check failed.";
-var scheduleCoverage = (doc) => {
+var scheduleCoverage = (doc, isUrgent = false) => {
   if (doc.coverTimer !== void 0) clearTimeout(doc.coverTimer);
-  const wait = Math.max(COVER_PAUSE_MS, doc.lastCheckAt + COVER_GAP_MS - Date.now());
+  const pause = isUrgent ? COVER_URGENT_MS : COVER_PAUSE_MS;
+  const gap = isUrgent ? COVER_URGENT_GAP_MS : COVER_GAP_MS;
+  const wait = Math.max(pause, doc.lastCheckAt + gap - Date.now());
   doc.coverTimer = setTimeout(() => void checkCoverage(doc), wait);
 };
 var checkCoverage = async (doc) => {
@@ -419,7 +477,7 @@ var linkedNames = (doc) => {
 };
 var review = async (doc, body) => {
   const now = Date.now();
-  if (!doc.gate.canAsk(now, body.visible)) return false;
+  if (!doc.gate.canAsk(now)) return false;
   doc.gate.start(now);
   void (async () => {
     try {
@@ -431,14 +489,16 @@ var review = async (doc, body) => {
           brief: doc.brief,
           paragraph: body.paragraph,
           before: body.before,
-          linked: linkedNames(doc)
+          linked: linkedNames(doc),
+          headings: headingsOf(doc.draft.text),
+          wantNotes: body.visible < MAX_VISIBLE
         },
         WAIT_MODEL_MS
       );
       if (answer.ok && answer.kind === "review") {
         doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-60);
         persist(doc);
-        send(doc, "review", { paragraph: body.paragraph, note: answer.note, links: answer.links });
+        send(doc, "review", { paragraph: body.paragraph, notes: answer.notes, links: answer.links });
       } else {
         send(doc, "problem", { what: "review", error: answer.ok ? "The answer is not valid." : answer.error });
       }
@@ -565,7 +625,7 @@ var handle = async (req, res) => {
     doc.draft.scaffolds = scaffolds;
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text);
     persist(doc);
-    scheduleCoverage(doc);
+    scheduleCoverage(doc, body.urgent === true);
     return json(res, 200, { ok: true, statuses: doc.draft.statuses });
   }
   if (url.pathname === "/api/topic") {

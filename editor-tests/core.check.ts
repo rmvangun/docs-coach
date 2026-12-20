@@ -5,17 +5,25 @@ import { history, isolateHistory, undo, redo } from '@codemirror/commands'
 import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
 
 import {
+  acceptSpec,
+  addLinkEffect,
   addNoteEffect,
   dismissNoteEffect,
   editRules,
   ghostOf,
+  ghostSelected,
+  isNewParagraph,
   linkSpec,
+  linksField,
   markOf,
   modelField,
   notesField,
   questionOf,
+  rephraseId,
+  rephraseSpec,
   scaffoldSpec,
   scaffoldsField,
+  selectGhost,
   setModel,
 } from '../src/editor/core'
 import { makeNote } from '../lib/notes'
@@ -42,7 +50,7 @@ type Harness = { state: EditorState; refused: string[] }
 
 const make = (doc: string): Harness => {
   const refused: string[] = []
-  const first = EditorState.create({ doc, extensions: [modelField, notesField, editRules(r => refused.push(r)), history()] })
+  const first = EditorState.create({ doc, extensions: [modelField, notesField, linksField, ghostSelected, editRules(r => refused.push(r)), history()] })
   const model = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [] }
   return { state: first.update({ effects: setModel.of(model) }).state, refused }
 }
@@ -140,11 +148,57 @@ describe('link', () => {
     const doc = 'Read the install guide before you start.'
     const h = make(doc)
     const from = doc.indexOf('install guide')
-    apply(h, linkSpec(from, from + 'install guide'.length, 'https://example.com/guide'))
+    const link = { id: 'l1', from, to: from + 'install guide'.length, url: 'https://example.com/guide' }
+    apply(h, { effects: addLinkEffect.of(link) })
+    apply(h, linkSpec(link))
     assert.equal(h.state.doc.toString(), 'Read the [install guide](https://example.com/guide) before you start.')
     assert.equal(h.refused.length, 0)
     assert.ok(run(h, undo))
     assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('a link needs a suggestion that the editor showed', () => {
+    const doc = 'Read the install guide before you start.'
+    const h = make(doc)
+    const from = doc.indexOf('install guide')
+    apply(h, linkSpec({ id: 'none', from, to: from + 13, url: 'https://example.com/guide' }))
+    assert.equal(h.state.doc.toString(), doc)
+    assert.equal(h.refused.length, 1)
+  })
+
+  test('the accept key links the words that hold the caret', () => {
+    const doc = 'Read the install guide before you start.'
+    const h = make(doc)
+    const from = doc.indexOf('install guide')
+    apply(h, { effects: addLinkEffect.of({ id: 'l1', from, to: from + 13, url: 'https://example.com/guide' }) })
+    apply(h, { selection: { anchor: 0 } })
+    assert.equal(acceptSpec(h.state), undefined)
+    apply(h, { selection: { anchor: from + 3 } })
+    const spec = acceptSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+    assert.equal(h.state.field(linksField).length, 0)
+  })
+
+  test('a link suggestion goes when the person edits its words', () => {
+    const doc = 'Read the install guide before you start.'
+    const h = make(doc)
+    const from = doc.indexOf('install guide')
+    apply(h, { effects: addLinkEffect.of({ id: 'l1', from, to: from + 13, url: 'https://example.com/guide' }) })
+    apply(h, { changes: { from: from + 3, insert: 'x' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.equal(h.state.field(linksField).length, 0)
+  })
+
+  test('a link suggestion moves with the text before it', () => {
+    const doc = 'Read the install guide before you start.'
+    const h = make(doc)
+    const from = doc.indexOf('install guide')
+    apply(h, { effects: addLinkEffect.of({ id: 'l1', from, to: from + 13, url: 'https://example.com/guide' }) })
+    apply(h, { changes: { from: 0, insert: 'Please. ' }, annotations: Transaction.userEvent.of('input.type') })
+    const [kept] = h.state.field(linksField)
+    assert.ok(kept)
+    assert.equal(h.state.sliceDoc(kept.from, kept.to), 'install guide')
   })
 
   test('a link mark that adds other text is refused', () => {
@@ -190,11 +244,86 @@ describe('notes', () => {
   })
 })
 
+describe('rephrase', () => {
+  const sentence =
+    'The editor sends the draft to the server and the server saves it to a file and then the hooks module reads the file and checks it for gaps.'
+  const doc = `Intro line.\n\n${sentence} Next sentence.`
+  const short = 'The editor sends the draft to the server, which saves it to a file. The hooks module then reads the file and checks it for gaps.'
+  const note = () => {
+    const made = makeNote('n1', { kind: 'long', text: 'This sentence has two ideas.', quote: 'sends the draft to the server', rephrase: short }, doc, doc.indexOf(sentence))
+    assert.equal(typeof made, 'object')
+    return made as Exclude<typeof made, string>
+  }
+
+  test('the accept key replaces the sentence, and one undo restores it', () => {
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note()) })
+    apply(h, { selection: { anchor: doc.indexOf('Next sentence') } })
+    const spec = acceptSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    assert.equal(h.state.doc.toString(), doc.replace(sentence, short))
+    assert.equal(h.refused.length, 0)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('the accept key does nothing when the caret is in another paragraph', () => {
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note()) })
+    apply(h, { selection: { anchor: 2 } })
+    assert.equal(acceptSpec(h.state), undefined)
+  })
+
+  test('a click selects the rephrase ghost, and the accept key then applies it', () => {
+    const h = make(doc)
+    const n = note()
+    apply(h, { effects: [addNoteEffect.of(n), selectGhost.of(rephraseId(n.id))], selection: { anchor: 0 } })
+    const spec = acceptSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    assert.equal(h.state.doc.toString(), doc.replace(sentence, short))
+  })
+
+  test('a rephrase that differs from the offered one is refused', () => {
+    const h = make(doc)
+    const n = note()
+    apply(h, { effects: addNoteEffect.of(n) })
+    apply(h, { ...rephraseSpec({ ...n, rephrase: `${short} Extra.` }), annotations: [markOf.of('rephrase'), isolateHistory.of('full')] })
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('a note without a rephrase gives no replacement', () => {
+    const { rephrase: _drop, ...bare } = note()
+    assert.equal(rephraseSpec(bare), undefined)
+  })
+
+  test('a rephrase of a paragraph the person edited is gone', () => {
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note()) })
+    apply(h, { changes: { from: doc.indexOf('saves'), insert: 'quickly ' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.equal(h.state.field(notesField).length, 0)
+  })
+})
+
+describe('new paragraph', () => {
+  test('a blank line after a blank line is a new paragraph', () => {
+    const h = make('First paragraph.\n\n')
+    apply(h, { selection: { anchor: h.state.doc.length } })
+    assert.ok(isNewParagraph(h.state))
+    apply(h, { selection: { anchor: 5 } })
+    assert.ok(!isNewParagraph(h.state))
+    const single = make('First paragraph.\n')
+    apply(single, { selection: { anchor: single.state.doc.length } })
+    assert.ok(!isNewParagraph(single.state))
+  })
+})
+
 describe('scaffold list', () => {
   const made = (doc: string): Harness => {
     const first = EditorState.create({
       doc,
-      extensions: [modelField, scaffoldsField, notesField, editRules(() => {}), history()],
+      extensions: [modelField, scaffoldsField, notesField, linksField, ghostSelected, editRules(() => {}), history()],
     })
     const model = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [] }
     return { state: first.update({ effects: setModel.of(model) }).state, refused: [] }
@@ -240,7 +369,7 @@ describe('template and diagram', () => {
   const withDiagram = (doc: string): Harness => {
     const first = EditorState.create({
       doc,
-      extensions: [modelField, scaffoldsField, notesField, editRules(() => {}), history()],
+      extensions: [modelField, scaffoldsField, notesField, linksField, ghostSelected, editRules(() => {}), history()],
     })
     const model = { brief: templated, statuses: templated.topics.map(t => open(t.id)), skippedQuestions: ['install'] }
     return { state: first.update({ effects: setModel.of(model) }).state, refused: [] }

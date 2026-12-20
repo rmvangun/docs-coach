@@ -3,7 +3,9 @@
 Docs Coach is a Claude Code plugin. It opens a live editor on your
 machine, where you write a section of a document in your own words. A
 coach next to the editor asks questions, tracks what the document still
-has to cover, and leaves short notes. The coach does not write your text.
+has to cover, and leaves short notes. You write the text. The accept key adds only a
+section header, a block from the repository, a link, or a rephrase of one
+sentence that you have seen first.
 
 ## Install
 
@@ -32,7 +34,11 @@ working folder of the session. The file may not exist yet.
 
 - **Question.** The coach asks one question at a time and keeps it until
   you answer it or skip it. Deleting a sentence does not remove a question.
-  You answer in your own words, in the draft.
+  You answer in your own words, in the draft. When your text answers the
+  question, the next open question appears with no key press. When you
+  start a new paragraph (a blank line after a blank line) and no question
+  is open, the coach asks one for that paragraph, and the editor shows it
+  in faint type on the blank line.
 - **Coverage.** After you pause, the coach checks each topic against the
   draft. A topic is open, partly covered, covered, or marked for a check
   when the text seems to contradict the facts in the repository. Press
@@ -41,10 +47,17 @@ working folder of the session. The file may not exist yet.
   document follows a template, the column also lists the template sections
   that the draft does not hold yet.
 - **Notes.** A note is 160 characters or fewer and quotes 6 or fewer
-  words of your draft. It appears after you leave the paragraph, and it
-  goes when you edit its sentence. A note offers a fix and never applies
-  it. Technical details are checked against the facts that Claude read in
-  the repository.
+  words of your draft. It appears about 1.5 seconds after you leave the
+  paragraph, and it goes when you edit its sentence. A note names the
+  problem, such as awkward wording, a run-on, or a long sentence, and
+  gives no replacement words. Technical details are checked against the
+  facts that Claude read in the repository.
+- **Rephrase.** A note about a long or run-on sentence MAY also offer a
+  rephrase of that sentence. The rephrase shows as a faded block under the
+  sentence. Press Tab with the caret in the paragraph, or click the block
+  twice, or press "Use rephrase" on the note. The rephrase replaces the
+  sentence, and one undo restores it. The editor refuses a rephrase that
+  is much longer than the sentence or that changes a code span.
 
 ### Suggested blocks
 
@@ -69,10 +82,15 @@ source file of the topic. The editor offers it like any other block.
 
 ### Links
 
-When your own words name something that has a URL or a file, the editor
-may turn those words into a Markdown link. The coach checks the link
-first: the URL must answer with a 2xx status, or the file must exist in
-the folder of the document. One undo removes the link.
+When your own words name a file of the repository, a heading of the
+document, or a URL that the research pass knows, the editor shows a ghost
+link: the words get brackets and the target in faint type. The link is not
+in your file. Press Tab with the caret in those words, or press "Add link"
+in the links list, to apply it. One undo removes it. "Dismiss" removes the
+suggestion. A link adds markup only, never words. The coach checks the
+link before it shows: the URL must answer with a 2xx status, or the file
+must exist in the folder of the document. A brief MAY list known links in
+`links`, each with `text` (1 to 6 words) and an `https` `url`.
 
 ### What the editor refuses
 

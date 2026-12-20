@@ -32,7 +32,11 @@ export type Topic = {
 // The hooks module reads both from the file.
 export type Template = { source: string; headings: string[]; diagrams: string[] }
 
-export type Brief = { topics: Topic[]; template?: Template }
+// A name that the research pass knows a URL for. The editor offers it as a
+// link when the person writes the name.
+export type KnownLink = { text: string; url: string }
+
+export type Brief = { topics: Topic[]; template?: Template; links?: KnownLink[] }
 
 // How much of a topic the draft holds.
 export type CoverState = 'open' | 'partly' | 'covered' | 'check'
@@ -52,8 +56,14 @@ export type QuestionState = 'open' | 'answered' | 'skipped'
 
 export type Question = { id: string; topicId: string; text: string; state: QuestionState }
 
+// What is wrong with a sentence. Only `long` and `run-on` may come with a
+// rephrase.
+export type NoteKind = 'long' | 'run-on' | 'word' | 'passive' | 'vague' | 'claim' | 'other'
+
 // A note on the draft. `from` to `to` is the sentence that the note is
 // about. `qFrom` to `qTo` is the quoted words inside that sentence.
+// `rephrase` is a replacement for that whole sentence. The editor shows it
+// as a ghost block, and the accept key applies it.
 export type Note = {
   id: string
   text: string
@@ -62,6 +72,7 @@ export type Note = {
   to: number
   qFrom: number
   qTo: number
+  rephrase?: string
 }
 
 export type Link = { text: string; url: string }

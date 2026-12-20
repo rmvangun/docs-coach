@@ -14,21 +14,29 @@ import { grammar } from './grammar'
 import { spelling } from './spelling'
 import { applyReview, type ReviewReply } from './review'
 import {
-  acceptScaffold,
+  accept,
+  acceptGhost,
+  askDecorations,
+  dismissLinkEffect,
   dismissNoteEffect,
   editRules,
   ghostDecorations,
-  ghostOf,
   ghostSelected,
-  scaffoldsField,
-  setScaffolds,
+  isNewParagraph,
+  linkSpec,
+  linksField,
   modelField,
   notesField,
   questionOf,
+  rephraseId,
+  rephraseSpec,
+  scaffoldsField,
   selectGhost,
   setModel,
+  setScaffolds,
   type Model,
 } from './core'
+import { MAX_VISIBLE } from '../../lib/notes'
 import { label, isComplete, missingSections, remaining } from '../../lib/coverage'
 import { Tracker } from '../../lib/tracker'
 import type { TopicStatus } from '../../lib/types'
@@ -106,6 +114,9 @@ const setStatuses = (statuses: TopicStatus[]): void => {
 let draftTimer: number | undefined
 let isSending = false
 
+// True when the next text that goes to the server starts a new paragraph.
+let isUrgent = false
+
 const sendText = async (): Promise<void> => {
   if (isSending) {
     isDirty = true
@@ -113,8 +124,14 @@ const sendText = async (): Promise<void> => {
   }
   isSending = true
   isDirty = false
+  const urgent = isUrgent
+  isUrgent = false
   try {
-    const reply = await post('/api/text', { text: view.state.doc.toString(), scaffolds: view.state.field(scaffoldsField) })
+    const reply = await post('/api/text', {
+      text: view.state.doc.toString(),
+      scaffolds: view.state.field(scaffoldsField),
+      urgent,
+    })
     if (Array.isArray(reply.statuses)) setStatuses(reply.statuses as TopicStatus[])
     problem = ''
   } catch {
@@ -127,10 +144,11 @@ const sendText = async (): Promise<void> => {
   }
 }
 
-const queueText = (): void => {
+const queueText = (urgent: boolean): void => {
   isSaved = false
+  if (urgent) isUrgent = true
   if (draftTimer !== undefined) window.clearTimeout(draftTimer)
-  draftTimer = window.setTimeout(() => void sendText(), 500)
+  draftTimer = window.setTimeout(() => void sendText(), urgent ? 200 : 500)
 }
 
 const saveFile = async (): Promise<void> => {
@@ -244,9 +262,35 @@ const renderNotes = (): void => {
     const card = el('div', 'note')
     card.append(el('p', undefined, note.text))
     card.append(el('p', 'meta', `About: ${note.quote}`))
+    if (note.rephrase !== undefined) {
+      card.append(el('p', 'meta', 'A rephrase of this sentence shows under it.'))
+      const spec = rephraseSpec(note)
+      if (spec !== undefined) card.append(button('Use rephrase', () => view.dispatch(spec), 'btn small'))
+      card.append(
+        button('Show', () => {
+          view.dispatch({ effects: selectGhost.of(rephraseId(note.id)), selection: { anchor: note.to }, scrollIntoView: true })
+          view.focus()
+        }, 'btn small'),
+      )
+    }
     card.append(
       button('Dismiss', () => view.dispatch({ effects: dismissNoteEffect.of(note.id) }), 'btn small'),
     )
+    box.append(card)
+  }
+}
+
+const renderLinks = (): void => {
+  const box = byId('links')
+  box.replaceChildren()
+  const links = view.state.field(linksField)
+  if (links.length === 0) return
+  box.append(el('h2', 'cap', 'Links'))
+  for (const link of links) {
+    const card = el('div', 'note')
+    card.append(el('p', undefined, `Link "${view.state.sliceDoc(link.from, link.to)}" to ${link.url}`))
+    card.append(button('Add link', () => view.dispatch(linkSpec(link)), 'btn small'))
+    card.append(button('Dismiss', () => view.dispatch({ effects: dismissLinkEffect.of(link.id) }), 'btn small'))
     box.append(card)
   }
 }
@@ -255,16 +299,60 @@ const renderAll = (): void => {
   renderQuestion()
   renderCoverage()
   renderNotes()
+  renderLinks()
   renderStatus()
 }
 
 // ---- reviews: notes and links --------------------------------------------
 
-const requestReview = (paragraph: string): void => {
-  void post('/api/review', { paragraph, before: '', visible: view.state.field(notesField).length }).then(reply => {
-    // The gate refused. Read the paragraph again when the caret leaves it next time.
-    if (reply.isAccepted !== true) tracker.forget(paragraph)
-  })
+const REVIEW_PAUSE_MS = 1500
+const REVIEW_RETRY_MS = 10_000
+const REVIEW_TRIES = 3
+
+let reviewTimer: number | undefined
+let waiting: string | undefined
+
+const cancelReview = (): void => {
+  if (reviewTimer !== undefined) window.clearTimeout(reviewTimer)
+  reviewTimer = undefined
+  if (waiting !== undefined) tracker.forget(waiting)
+  waiting = undefined
+}
+
+// True when the caret is inside `paragraph` in the draft.
+const isCaretIn = (paragraph: string): boolean => {
+  const text = view.state.doc.toString()
+  const start = text.indexOf(paragraph)
+  const head = view.state.selection.main.head
+  return start >= 0 && head >= start && head <= start + paragraph.length
+}
+
+// Asks the coach to read `paragraph` after the person paused. The caret
+// going back into the paragraph cancels the read.
+const scheduleReview = (paragraph: string, tries = 0, delay = REVIEW_PAUSE_MS): void => {
+  if (reviewTimer !== undefined) window.clearTimeout(reviewTimer)
+  waiting = paragraph
+  reviewTimer = window.setTimeout(() => {
+    reviewTimer = undefined
+    waiting = undefined
+    if (!view.state.doc.toString().includes(paragraph) || isCaretIn(paragraph)) {
+      tracker.forget(paragraph)
+      return
+    }
+    requestReview(paragraph, tries)
+  }, delay)
+}
+
+const requestReview = (paragraph: string, tries: number): void => {
+  const visible = view.state.field(notesField).length
+  void post('/api/review', { paragraph, before: '', visible: Math.min(visible, MAX_VISIBLE) })
+    .then(reply => {
+      if (reply.isAccepted === true) return
+      // The gate refused. Ask again a little later.
+      if (tries + 1 < REVIEW_TRIES) scheduleReview(paragraph, tries + 1, REVIEW_RETRY_MS)
+      else tracker.forget(paragraph)
+    })
+    .catch(() => tracker.forget(paragraph))
 }
 
 const tryReply = (): void => {
@@ -287,14 +375,6 @@ const start = async (): Promise<void> => {
   byId('path').textContent = state.path
   isSaved = state.isSaved
 
-  const accept = (target: EditorView): boolean => {
-    const head = target.state.selection.main.head
-    const isSelected = target.state.field(ghostSelected)
-    if (ghostOf(target.state) === undefined) return false
-    if (!isSelected && head !== target.state.doc.length) return false
-    return acceptScaffold(target)
-  }
-
   view = new EditorView({
     parent: byId('editor'),
     state: EditorState.create({
@@ -305,6 +385,8 @@ const start = async (): Promise<void> => {
         ghostSelected,
         ghostDecorations,
         notesField,
+        linksField,
+        askDecorations,
         editRules(refuse),
         history(),
         drawSelection(),
@@ -317,19 +399,24 @@ const start = async (): Promise<void> => {
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([
           { key: 'Tab', run: accept },
-          { key: 'Escape', run: target => (target.state.field(ghostSelected) ? (target.dispatch({ effects: selectGhost.of(false) }), true) : false) },
+          {
+            key: 'Escape',
+            run: target =>
+              target.state.field(ghostSelected) === undefined ? false : (target.dispatch({ effects: selectGhost.of(undefined) }), true),
+          },
           { key: 'Mod-s', preventDefault: true, run: () => (void saveFile(), true) },
           ...defaultKeymap,
           ...historyKeymap,
         ]),
         EditorView.domEventHandlers({
           mousedown: (event, target) => {
-            const hit = (event.target as HTMLElement).closest('.ghost')
-            if (hit === null) return false
+            const hit = (event.target as HTMLElement).closest<HTMLElement>('.ghost')
+            const id = hit?.dataset.ghost
+            if (id === undefined) return false
             event.preventDefault()
             target.focus()
-            if (target.state.field(ghostSelected)) acceptScaffold(target)
-            else target.dispatch({ effects: selectGhost.of(true) })
+            if (target.state.field(ghostSelected) === id) acceptGhost(target, id)
+            else target.dispatch({ effects: selectGhost.of(id) })
             return true
           },
         }),
@@ -337,16 +424,20 @@ const start = async (): Promise<void> => {
           if (update.docChanged) {
             message = ''
             let at = 0
-            update.changes.iterChangedRanges((_fromA, _toA, fromB) => {
+            let isBreakOnly = true
+            update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
               at = fromB
+              if (toA > fromA || toB === fromB || inserted.toString().trim() !== '') isBreakOnly = false
             })
-            tracker.edited(at)
-            queueText()
+            // A line break leaves the paragraph that the person was in as the one to read.
+            if (!isBreakOnly) tracker.edited(at)
+            queueText(isNewParagraph(update.state))
           }
           if (update.docChanged || update.selectionSet) {
             const text = update.state.doc.toString()
             const found = tracker.leave(text, update.state.selection.main.head)
-            if (found !== undefined) requestReview(found.paragraph.slice(0, 4000))
+            if (found !== undefined) scheduleReview(found.paragraph.slice(0, 4000))
+            if (waiting !== undefined && isCaretIn(waiting)) cancelReview()
             tryReply()
           }
           const before = update.startState
@@ -354,6 +445,7 @@ const start = async (): Promise<void> => {
             update.docChanged ||
             before.field(modelField) !== update.state.field(modelField) ||
             before.field(notesField) !== update.state.field(notesField) ||
+            before.field(linksField) !== update.state.field(linksField) ||
             before.field(ghostSelected) !== update.state.field(ghostSelected)
           if (changed) renderAll()
         }),

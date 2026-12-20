@@ -1,7 +1,7 @@
-// Links: the one change to the text that the editor makes without the
-// accept key. The editor puts the person's own words in a Markdown link
-// and adds no other words. This module checks the model's candidates and
-// builds the two small edits that make a link.
+// Links: the editor shows a link as a ghost over the person's own words,
+// and the accept key turns those words into a Markdown link. The link adds
+// markup and no words. This module checks the candidates and builds the
+// two small edits that make a link.
 
 import { isWordChar, wordsOf } from './text'
 
@@ -14,19 +14,51 @@ export const isUrl = (url: string): boolean => /^https?:\/\/[^\s()<>]+$/.test(ur
 export const isLocalPath = (path: string): boolean =>
   /^[\w.@-][\w./@-]*$/.test(path) && !path.split('/').includes('..') && !path.includes('//')
 
+// A link to a heading of the doc: `#` and the slug of the heading.
+export const isAnchor = (url: string): boolean => /^#[a-z0-9][a-z0-9-]*$/.test(url)
+
+export const isLinkTarget = (url: string): boolean => isUrl(url) || isLocalPath(url) || isAnchor(url)
+
+// The slug that a Markdown viewer gives to a heading: lower case words
+// joined with `-`.
+export const headingSlug = (heading: string): string =>
+  heading
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .trim()
+    .replace(/\s+/g, '-')
+
+// The text and slug of each heading of `doc`, outside fenced blocks.
+export const headingsOf = (doc: string): { text: string; slug: string }[] => {
+  const found: { text: string; slug: string }[] = []
+  let fence: string | undefined
+  for (const line of doc.split('\n')) {
+    const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1]
+    if (mark !== undefined) {
+      if (fence === undefined) fence = mark
+      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = undefined
+      continue
+    }
+    if (fence !== undefined) continue
+    const text = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line)?.[1]
+    if (text !== undefined && headingSlug(text) !== '') found.push({ text, slug: headingSlug(text) })
+  }
+  return found
+}
+
 export type RawLink = { text: string; url: string }
 
 // Reads the `links` of a model reply. Gives only well formed entries.
-export const readLinks = (value: unknown): RawLink[] => {
+export const readLinks = (value: unknown, max = LINK_MAX): RawLink[] => {
   if (!Array.isArray(value)) return []
   const found: RawLink[] = []
-  for (const one of value.slice(0, LINK_MAX)) {
+  for (const one of value.slice(0, max)) {
     if (typeof one !== 'object' || one === null) continue
     const { text, url } = one as Record<string, unknown>
     if (typeof text !== 'string' || typeof url !== 'string') continue
     const words = wordsOf(text)
     if (text.trim() !== text || words.length === 0 || words.length > LINK_WORDS || text.includes('\n')) continue
-    if (!isUrl(url) && !isLocalPath(url)) continue
+    if (!isLinkTarget(url)) continue
     if (found.some(other => other.text === text)) continue
     found.push({ text, url })
   }
@@ -92,8 +124,20 @@ export const isLinkMarkupOnly = (before: string, edits: Edit[]): boolean => {
   if (open.insert !== '[' || open.from !== open.to) return false
   if (close.from !== close.to || !close.insert.startsWith('](') || !close.insert.endsWith(')')) return false
   const url = close.insert.slice(2, -1)
-  if (!isUrl(url) && !isLocalPath(url)) return false
+  if (!isLinkTarget(url)) return false
   const words = wordsOf(before.slice(open.from, close.from))
   if (words.length === 0 || words.length > LINK_WORDS) return false
   return isLinkable(before, open.from, close.from)
+}
+
+// Gives the entries of `known` whose text is in `paragraph`, in a place
+// that can take a link. The entries come from the file list, the headings
+// of the doc, and the URLs of the research pass. A caller checks each
+// target before it offers the link.
+export const knownLinks = (paragraph: string, known: RawLink[]): RawLink[] => {
+  const found: RawLink[] = []
+  for (const one of readLinks(known, 400)) {
+    if (firstFree(paragraph, one.text) >= 0) found.push(one)
+  }
+  return found
 }

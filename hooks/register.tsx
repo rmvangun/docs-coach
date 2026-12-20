@@ -1,0 +1,347 @@
+// The hooks module of Writing Coach. It opens the writing pane, loads and
+// saves drafts, and takes the editor's messages. The editor itself runs in
+// `editor.tsx` on the drawing thread.
+
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
+
+import type { Draft, DraftSection } from '../types'
+import { KEYS, isSyncMessage } from './lib/protocol'
+import type { EditorProps, SyncMessage, TraceEntry } from './lib/protocol'
+import { draftName, isUnder, resolvePath } from './lib/paths'
+import { joinSections, splitSections } from './lib/text'
+
+const PANE = 'writing-coach'
+const TITLE = 'Writing Coach'
+const TOOL = 'write_open'
+const TOOL_NAME = 'mcp__writing-coach__write_open'
+const DRAFTS = 'writing-coach/drafts'
+const TRACE_FILE = 'writing-coach/trace.json'
+
+// Change the tag when the fields of Draft change: it declines what an
+// earlier version stored, which outlives a reload.
+const draft = atom({ plugin: 'writing-coach', key: 'draft' } as const, null, {
+  shape: 'draft-1',
+})
+
+type OpenRequest = { path: string; facts: string; sources: string[] }
+
+type Opened =
+  | { isOpened: true; draft: Draft; isNew: boolean }
+  | { isOpened: false; reason: string }
+
+export const register: Register = on => {
+  let isTracing = false
+  let trace: TraceEntry[] = []
+
+  on('session.start', async ($, e, next) => {
+    isTracing = (await $.env.get('WRITING_COACH_TRACE')) === '1'
+    await $.command.register({
+      name: 'write',
+      description: 'Open a Markdown file in the Writing Coach pane: /write <path>',
+    })
+    await $.tool.register({
+      name: TOOL,
+      description: [
+        'Open the Writing Coach pane on a Markdown file, so that Ryan writes it himself',
+        'with the coach. Use it when Ryan says "writing coach", or asks to write a doc',
+        'himself with the coach. Do not write the doc for him.',
+        '`path` is the file to write. It MUST be under a working folder of this session.',
+        'A file that does not exist opens empty. Each H2 heading is one section.',
+        '`facts` is a fact sheet: short lines of facts that the doc must hold, which you',
+        'take from the sources. `sources` lists the folders that hold the source material.',
+      ].join(' '),
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'The Markdown file to write.' },
+          facts: { type: 'string', description: 'The fact sheet, one fact on each line.' },
+          sources: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'The folders that hold the source material.',
+          },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+    })
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'write' }, async ($, e) => {
+    const path = e.args.trim()
+    if (path === '') {
+      const open = await read($, draft)
+      if (open === null) return { text: 'Give a file: /write <path>' }
+      await show($, open.isFull)
+      return { text: `Writing Coach: ${open.path}` }
+    }
+    const opened = await openDraft($, { path, facts: '', sources: [] })
+    if (!opened.isOpened) return { text: opened.reason }
+    await show($, opened.draft.isFull)
+    return { text: `Writing Coach: ${opened.draft.path}` }
+  })
+
+  on('tool.call', { tool: TOOL_NAME }, async ($, e): Promise<ToolCallResult> => {
+    const input = e as unknown as Record<string, unknown>
+    const path = input.path
+    const facts = input.facts
+    const sources = input.sources
+    if (typeof path !== 'string' || path.trim() === '') return { deny: '`path` is required.' }
+    if (facts !== undefined && typeof facts !== 'string') return { deny: '`facts` must be a string.' }
+    if (
+      sources !== undefined &&
+      !(Array.isArray(sources) && sources.every(one => typeof one === 'string'))
+    ) {
+      return { deny: '`sources` must be a list of strings.' }
+    }
+    const opened = await openDraft($, {
+      path: path.trim(),
+      facts: facts ?? '',
+      sources: (sources as string[] | undefined) ?? [],
+    })
+    if (!opened.isOpened) return { deny: opened.reason }
+    const placed = await show($, opened.draft.isFull)
+    const headings = opened.draft.sections.map(one => one.heading || '(no heading)')
+    return {
+      result: {
+        path: opened.draft.abs,
+        isNew: opened.isNew,
+        isPlaced: placed,
+        sections: headings,
+        note: 'The pane is open. Ryan writes in it. Do not write the text for him.',
+      },
+    }
+  })
+
+  on('ui.message', async ($, e, next) => {
+    if (e.requestId !== PANE || e.element !== 'editor') return next(e)
+    if (!isSyncMessage(e.data)) return {}
+    const message = e.data
+    if (isTracing && message.trace.length > 0) {
+      trace = [...trace, ...message.trace.map(cleanTrace)].slice(-500)
+      await $.fs.write(`${await home($)}/${TRACE_FILE}`, JSON.stringify(trace, null, 1))
+    }
+    let reopen: boolean | undefined
+    let saved: Draft | null = null
+    await update($, draft, open => {
+      if (open === null) return open
+      const changed = takeSync(open, message)
+      if (changed.isFull !== open.isFull) reopen = changed.isFull
+      saved = changed
+      return changed
+    })
+    if (saved !== null) await saveDraft($, saved)
+    if (reopen !== undefined) await show($, reopen)
+    return {}
+  })
+
+  on('ui.fault', async ($, e, next) => {
+    if (e.requestId === PANE) $.ui.log(`writing-coach: the editor failed: ${JSON.stringify(e)}`)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const elements = $.ui.resolve(e)
+    const { Box, Text } = elements
+    const open = await read($, draft)
+    if (open === null) {
+      return (
+        <Box flexDirection="column">
+          <Text dimColor>No file is open. Run /write &lt;path&gt;.</Text>
+        </Box>
+      )
+    }
+    const section = open.sections[open.current] ?? { heading: '', body: '', kinds: '' }
+    const name = open.path.split('/').pop() ?? open.path
+    const props: EditorProps = {
+      docId: `${open.abs}#${open.current}#${open.generation}`,
+      doc: section.body,
+      kinds: section.kinds,
+      coach: { note: open.note, question: open.question },
+      keys: KEYS,
+      ack: open.ack,
+      trace: isTracing,
+    }
+    const Client = 'Client' in elements ? elements.Client : undefined
+    return (
+      <Box flexDirection="column" flexGrow={1}>
+        <Box>
+          <Text>
+            <Text dimColor>{name}</Text>
+            {section.heading !== '' && <Text bold>{`  ${section.heading}`}</Text>}
+          </Text>
+        </Box>
+        {open.sections.length > 1 && (
+          <Box>
+            <Text wrap="truncate">
+              {open.sections.map((one, i) => (
+                <Text dimColor={i !== open.current}>{`${one.heading || '(top)'}   `}</Text>
+              ))}
+            </Text>
+          </Box>
+        )}
+        <Box>
+          <Text> </Text>
+        </Box>
+        {Client !== undefined ? (
+          <Client key="editor" module="./editor.tsx" props={props} flexGrow={1} autoFocus />
+        ) : (
+          <Box flexDirection="column">
+            <Text>{section.body}</Text>
+            <Text dimColor>The editor draws in the terminal and the desktop app.</Text>
+          </Box>
+        )}
+      </Box>
+    )
+  })
+}
+
+type Dollar = EngineInterface
+
+const home = async ($: Dollar): Promise<string> => (await $.env.get('HOME')) ?? '~'
+
+// Opens (or seats again) the writing pane. Gives true when a surface
+// placed it.
+const show = async ($: Dollar, isFull: boolean): Promise<boolean> => {
+  const opened = await $.ui.open({
+    id: PANE,
+    title: TITLE,
+    focus: true,
+    ...(isFull ? { placement: 'full' as const } : {}),
+  })
+  return opened.isPlaced === true
+}
+
+// Loads a draft for `request.path` into the pane state. A draft that the
+// store holds for the same file wins over the file, so that work that
+// Ryan did not save to the file comes back.
+const openDraft = async ($: Dollar, request: OpenRequest): Promise<Opened> => {
+  const cwd: string = await $.session.cwd()
+  const root: string = await $.session.root()
+  const userHome = await home($)
+  const abs = resolvePath(cwd, request.path, userHome)
+  const folders = [cwd, root, ...(await addedFolders($))]
+  if (!folders.some(folder => isUnder(abs, resolvePath('/', folder, userHome)))) {
+    return {
+      isOpened: false,
+      reason: `${request.path} is not under a working folder of this session (${folders.join(', ')}).`,
+    }
+  }
+  if (!/\.(md|markdown|mdx|txt)$/i.test(abs)) {
+    return { isOpened: false, reason: `${request.path} is not a Markdown file.` }
+  }
+  const before = await read($, draft)
+  const stored = (await $.store.get(storeKey(abs))) as StoredDraft | undefined
+  let sections: DraftSection[]
+  let current = 0
+  let isNew = false
+  if (isStoredDraft(stored)) {
+    sections = stored.sections
+    current = Math.min(stored.current, sections.length - 1)
+  } else if (await $.fs.exists(abs)) {
+    const text: string = await $.fs.read(abs)
+    sections = splitSections(text).map(one => ({ ...one, kinds: '-'.repeat(one.body.length) }))
+  } else {
+    sections = [{ heading: '', body: '', kinds: '' }]
+    isNew = true
+  }
+  const loaded: Draft = {
+    path: request.path,
+    abs,
+    sections,
+    current,
+    generation: (before?.generation ?? 0) + 1,
+    ack: before?.ack ?? 0,
+    facts: request.facts,
+    sources: request.sources,
+    note: null,
+    question: null,
+    isFull: before?.isFull ?? false,
+  }
+  await update($, draft, () => loaded)
+  return { isOpened: true, draft: loaded, isNew }
+}
+
+const addedFolders = async ($: Dollar): Promise<string[]> => {
+  try {
+    const { value } = await $.state.get({ plugin: 'engine', key: 'rules' })
+    const rules = value as { directories?: { path: string }[] } | undefined
+    return (rules?.directories ?? []).map(one => one.path)
+  } catch {
+    return []
+  }
+}
+
+type StoredDraft = { abs: string; sections: DraftSection[]; current: number }
+
+const storeKey = (abs: string) => `draft:${abs}`
+
+const isStoredDraft = (value: unknown): value is StoredDraft => {
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  return (
+    typeof v.abs === 'string' &&
+    typeof v.current === 'number' &&
+    Array.isArray(v.sections) &&
+    v.sections.length > 0 &&
+    v.sections.every(
+      (one: unknown) =>
+        typeof one === 'object' &&
+        one !== null &&
+        typeof (one as DraftSection).heading === 'string' &&
+        typeof (one as DraftSection).body === 'string' &&
+        typeof (one as DraftSection).kinds === 'string' &&
+        (one as DraftSection).body.length === (one as DraftSection).kinds.length,
+    )
+  )
+}
+
+// Saves the draft to the store and to a Markdown file under
+// `~/writing-coach/drafts/`. The file that Ryan opened stays as it was.
+const saveDraft = async ($: Dollar, open: Draft) => {
+  const stored: StoredDraft = { abs: open.abs, sections: open.sections, current: open.current }
+  await $.store.set(storeKey(open.abs), stored)
+  await $.fs.write(`${await home($)}/${DRAFTS}/${draftName(open.abs)}.md`, joinSections(open.sections))
+}
+
+// Takes one sync message from the editor into the draft: the text of the
+// current section, then the events that the draft has not taken.
+const takeSync = (open: Draft, message: SyncMessage): Draft => {
+  const docId = `${open.abs}#${open.current}#${open.generation}`
+  let out: Draft = open
+  if (message.docId === docId) {
+    const sections = open.sections.map((one, i) =>
+      i === open.current ? { ...one, body: message.text, kinds: message.kinds } : one,
+    )
+    out = { ...out, sections }
+  }
+  for (const event of message.events) {
+    if (typeof event !== 'object' || event === null || typeof event.id !== 'number') continue
+    if (event.id <= out.ack) continue
+    out = { ...out, ack: event.id }
+    if (message.docId !== docId) continue
+    if (event.type === 'section' && (event.way === 1 || event.way === -1)) {
+      const current = Math.max(0, Math.min(out.sections.length - 1, out.current + event.way))
+      if (current !== out.current) {
+        out = { ...out, current, generation: out.generation + 1, note: null, question: null }
+      }
+    } else if (event.type === 'focus') {
+      out = { ...out, isFull: !out.isFull }
+    } else if (event.type === 'note') {
+      out = { ...out, note: null }
+    }
+  }
+  return out
+}
+
+const cleanTrace = (entry: TraceEntry): TraceEntry => ({
+  key: String(entry.key).slice(0, 24),
+  length: Number(entry.length) || 0,
+  mods: String(entry.mods).slice(0, 24),
+  gap: Number(entry.gap) || 0,
+  verdict: entry.verdict,
+  ...(typeof entry.draw === 'number' ? { draw: entry.draw } : {}),
+})

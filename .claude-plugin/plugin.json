@@ -1,0 +1,9 @@
+{
+  "name": "writing-coach",
+  "version": "0.1.0",
+  "description": "A writing pane beside the chat, with a coach caret that reads your draft and offers notes",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Ryan VanGundy"
+  }
+}

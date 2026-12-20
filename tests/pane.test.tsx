@@ -1,0 +1,224 @@
+import { describe, expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
+
+import type { Draft, Note } from '../types'
+import { SAMPLE, SAMPLE_PATH } from './fixtures/sample'
+
+const SURFACES = ['terminal', 'desktop'] as const
+
+const PANE = {
+  plugin: 'writing-coach',
+  component: 'Pane',
+  requestId: 'writing-coach',
+  props: {
+    title: 'Writing Coach',
+    isFocused: true,
+    bodyColumns: 60,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
+} as const
+
+const draftOf = (body: string, note: Note | null = null): Draft => ({
+  path: 'README.md',
+  abs: '/work/README.md',
+  sections: [{ heading: 'Use', body, kinds: '-'.repeat(body.length) }],
+  current: 0,
+  generation: 1,
+  ack: 0,
+  facts: '',
+  sources: [],
+  note,
+  question: null,
+  isFull: false,
+})
+
+type Hooks = Parameters<TestBody>[1]
+
+// Stands for the engine under the hooks module: a draft in `$.state`, and
+// the store, the files and the environment that a save reaches.
+const engine = (on: Hooks, draft: Draft) => {
+  on('state.get', () => ({ value: { value: { shape: 'draft-1', value: draft }, version: 1 } }))
+  on('store.set', () => ({ value: undefined }))
+  on('fs.write', () => ({ value: undefined }))
+  on('env.get', () => ({ value: '/home/r' }))
+}
+
+type Tree = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+
+const childrenOf = (node: Tree): unknown[] => {
+  const own = node.children ?? (node.props?.children as unknown)
+  if (own === undefined || own === null) return []
+  return Array.isArray(own) ? own : [own]
+}
+
+// Gives the text that the editor draws before the coach caret, with no
+// white space, or undefined when the coach caret is not drawn.
+const beforeCoach = (tree: unknown): string | undefined => {
+  let text = ''
+  const walk = (node: unknown): boolean => {
+    if (typeof node === 'string' || typeof node === 'number') {
+      text += String(node)
+      return false
+    }
+    if (typeof node !== 'object' || node === null) return false
+    const element = node as Tree
+    if (element.type === 'Text' && element.props?.backgroundColor === 'claude') return true
+    return childrenOf(element).some(walk)
+  }
+  return walk(tree) ? text.replace(/\s+/g, '') : undefined
+}
+
+const shown = (tree: unknown): string => {
+  let text = ''
+  const walk = (node: unknown) => {
+    if (typeof node === 'string' || typeof node === 'number') text += String(node)
+    else if (typeof node === 'object' && node !== null) childrenOf(node as Tree).forEach(walk)
+  }
+  walk(tree)
+  return text
+}
+
+describe('the edit gate', () => {
+  for (const surface of SURFACES) {
+    test(`typed text is kept and a paste is refused (${surface})`, async ($, on) => {
+      engine(on, draftOf(''))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+
+      for (const key of 'Hi there.') {
+        await ui.key({ key: key === ' ' ? 'space' : key })
+        await ui.advance(120)
+      }
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Hi there.')
+
+      await ui.key({ key: ' and a pasted line' })
+      await ui.advance(120)
+      const afterPaste = shown(await ui.drawn({ in: 'editor' }))
+      expect(afterPaste).not.toContain('pasted')
+
+      // A paste that comes as one key event for each character comes
+      // faster than a person types.
+      for (const key of 'burst') await ui.key({ key })
+      await ui.advance(120)
+      expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('burst')
+      expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('bu')
+
+      await ui.unmount()
+    })
+
+    test(`the coach caret does not move while keys come (${surface})`, async ($, on) => {
+      engine(on, draftOf('One is here. '))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 50, rows: 10, in: 'editor' })
+
+      await ui.key({ key: 'T' })
+      await ui.advance(120)
+      const start = beforeCoach(await ui.drawn({ in: 'editor' }))
+      for (const key of 'wo is here') {
+        await ui.key({ key: key === ' ' ? 'space' : key })
+        await ui.advance(120)
+        expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe(start)
+      }
+      expect(start).toBe('Oneishere.')
+
+      await ui.unmount()
+    })
+  }
+})
+
+describe('the coach caret', () => {
+  const body = 'One is here. Two is here. Three is here. Four is here.'
+  const note: Note = {
+    id: 'n1',
+    from: body.indexOf('Three'),
+    to: body.indexOf('Four') - 1,
+    text: 'Say what three means here.',
+  }
+
+  for (const surface of SURFACES) {
+    test(`reads through three sentences and stops on the note (${surface})`, async ($, on) => {
+      engine(on, draftOf(body, note))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+
+      const seen: (string | undefined)[] = [beforeCoach(await ui.drawn({ in: 'editor' }))]
+      for (let i = 0; i < 6; i++) {
+        await ui.advance(150)
+        const at = beforeCoach(await ui.drawn({ in: 'editor' }))
+        if (at !== seen[seen.length - 1]) seen.push(at)
+      }
+      expect(seen).toEqual(['', 'Oneishere.', 'Oneishere.Twoishere.'])
+      expect(shown(await ui.drawn({ in: 'editor' }))).toContain(note.text)
+
+      await ui.unmount()
+    })
+
+    test(`with reduced motion it goes to the note at once (${surface})`, async ($, on) => {
+      engine(on, draftOf(body, note))
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.setMotionReduced(true)
+      await ui.resize({ columns: 70, rows: 10, in: 'editor' })
+      await ui.advance(20)
+      expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe('Oneishere.Twoishere.')
+      await ui.unmount()
+    })
+  }
+})
+
+describe('write_open', () => {
+  const files = (on: Hooks) => {
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('command.register', () => ({ value: { command: 'write' } }))
+    on('tool.register', () => ({ value: { tool: 'mcp__writing-coach__write_open' } }))
+    on('session.cwd', () => ({ value: '/work' }))
+    on('session.root', () => ({ value: '/work' }))
+    on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/r' : undefined }))
+    on('fs.exists', (_, e) => ({ value: e.path === `/work/${SAMPLE_PATH}` }))
+    on('fs.read', () => ({ value: SAMPLE }))
+    on('store.get', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+  }
+
+  for (const surface of SURFACES) {
+    test(`opens the pane on a file and shows its H2 sections (${surface})`, async ($, on) => {
+      files(on)
+      await $.session.start({ cwd: '/work', surface, isInteractive: true })
+      const called = await $.tool.call({
+        tool: 'mcp__writing-coach__write_open',
+        path: SAMPLE_PATH,
+        facts: 'The pane opens beside the chat.',
+      })
+      expect(called).toMatchObject({ result: { sections: ['(no heading)', 'Install', 'Use', 'Limits'] } })
+
+      const ui = await $.ui.mount({ ...PANE, surface })
+      const tree = shown(await ui.drawn())
+      expect(tree).toContain('sample.md')
+      expect(tree).toContain('Install')
+      expect(tree).toContain('Use')
+      expect(tree).toContain('Limits')
+      await ui.unmount()
+    })
+  }
+
+  test('refuses a file outside the working folders', async ($, on) => {
+    files(on)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const called = await $.tool.call({
+      tool: 'mcp__writing-coach__write_open',
+      path: '../etc/notes.md',
+    })
+    expect(JSON.stringify(called)).toContain('not under a working folder')
+  })
+
+  test('opens a file that does not exist as one empty section', async ($, on) => {
+    files(on)
+    await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+    const called = await $.tool.call({
+      tool: 'mcp__writing-coach__write_open',
+      path: 'docs/new.md',
+    })
+    expect(called).toMatchObject({ result: { isNew: true, sections: ['(no heading)'] } })
+  })
+})

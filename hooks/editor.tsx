@@ -1,0 +1,396 @@
+// The editor: a surface module that runs on the drawing thread. It holds
+// the text, Ryan's caret and the coach caret, and takes keys through the
+// edit gate. It reaches the hooks module only by `surface.post`.
+
+import type { ClientKeyEvent, ClientModule, ClientSurface, RenderElement } from 'claude-code'
+import * as B from './lib/buffer'
+import type { Buffer } from './lib/buffer'
+import * as C from './lib/coach'
+import type { Coach } from './lib/coach'
+import { GATE, isSpecial, judge, startGate } from './lib/gate'
+import type { GateState } from './lib/gate'
+import { caretRow, layout, runs, verticalMove } from './lib/layout'
+import type { Row, Style } from './lib/layout'
+import { matches } from './lib/protocol'
+import type { EditorEvent, EditorProps, TraceEntry } from './lib/protocol'
+import { paragraphAt, sentences } from './lib/text'
+
+// The frame clock step. The editor counts time in these steps, so that a
+// test that moves the frame clock moves the editor's time.
+const TICK = 10
+const SAVE_AFTER = 500
+const POST_EVERY = 50
+const ACCENT = 'claude'
+
+type Model = {
+  props: EditorProps
+  docId: string
+  buf: Buffer
+  gate: GateState
+  coach: Coach
+  now: number
+  lastKey: number
+  lastEdit: number
+  lastPost: number
+  isDirty: boolean
+  nextEvent: number
+  events: EditorEvent[]
+  trace: TraceEntry[]
+  // Trace entries that wait for the next draw to get their draw time.
+  undrawn: { entry: TraceEntry; at: number }[]
+  rows: Row[]
+  top: number
+}
+
+type State = { m: Model; v: number }
+
+const Editor: ClientModule<EditorProps, State> = (props, surface) => {
+  const m = surface.state?.m ?? start(props, surface)
+  take(m, props)
+  drawn(m)
+  return draw(m, surface)
+}
+
+export default Editor
+
+const start = (props: EditorProps, surface: ClientSurface<State>): Model => {
+  const m: Model = {
+    props,
+    docId: props.docId,
+    buf: B.createBuffer(props.doc, props.kinds),
+    gate: startGate(),
+    coach: C.startCoach(props.doc, 0, C.TIMING),
+    now: 0,
+    lastKey: -Infinity,
+    lastEdit: 0,
+    lastPost: -Infinity,
+    isDirty: false,
+    nextEvent: props.ack + 1,
+    events: [],
+    trace: [],
+    undrawn: [],
+    rows: [],
+    top: 0,
+  }
+  let version = 0
+  const bump = () => surface.setState({ m, v: ++version })
+  surface.every(TICK, () => {
+    if (tick(m, surface)) bump()
+  })
+  surface.onKey(e => {
+    if (key(m, e)) bump()
+  })
+  return m
+}
+
+// Takes new props. A new `docId` loads the text again.
+const take = (m: Model, props: EditorProps) => {
+  m.props = props
+  m.events = m.events.filter(e => e.id > props.ack)
+  if (props.docId !== m.docId) {
+    m.docId = props.docId
+    m.buf = B.createBuffer(props.doc, props.kinds)
+    m.coach = C.startCoach(props.doc, m.now, C.TIMING)
+    m.isDirty = false
+    m.top = 0
+  }
+  m.coach = C.takeNote(m.coach, props.coach.note, m.buf.text, m.now)
+}
+
+// Gives each trace entry that waits for a draw the time from its key to
+// this draw.
+const drawn = (m: Model) => {
+  if (m.undrawn.length === 0) return
+  const now = clock()
+  for (const one of m.undrawn) {
+    if (now !== undefined) one.entry.draw = Math.round((now - one.at) * 10) / 10
+  }
+  m.undrawn = []
+}
+
+const clock = (): number | undefined =>
+  typeof performance === 'undefined' ? undefined : performance.now()
+
+// Moves time on. Gives true when the drawing changed.
+const tick = (m: Model, surface: ClientSurface<State>): boolean => {
+  m.now += TICK
+  const before = m.coach
+  m.coach = C.tick(m.coach, m.buf.text, m.now, C.TIMING, surface.isMotionReduced)
+  const isSaveDue = m.isDirty && m.now - m.lastEdit >= SAVE_AFTER
+  const hasNews = isSaveDue || m.events.length > 0 || m.trace.length > 0
+  if (hasNews && m.now - m.lastPost >= POST_EVERY) {
+    surface.post({
+      type: 'sync',
+      docId: m.docId,
+      text: m.buf.text,
+      kinds: m.buf.kinds,
+      events: m.events,
+      trace: m.trace.filter(e => !isWaiting(m, e)),
+    })
+    m.trace = m.trace.filter(e => isWaiting(m, e))
+    m.isDirty = false
+    m.lastPost = m.now
+  }
+  return m.coach !== before
+}
+
+const isWaiting = (m: Model, entry: TraceEntry): boolean =>
+  m.undrawn.some(one => one.entry === entry)
+
+// Handles one key and records it in the trace. Gives true when the
+// drawing changed.
+const key = (m: Model, e: ClientKeyEvent): boolean => {
+  const entry = traceEntry(m, e)
+  const isChanged = handle(m, e, entry)
+  const at = clock()
+  if (m.props.trace) {
+    m.trace.push(entry)
+    if (m.trace.length > 200) m.trace.shift()
+    if (isChanged && at !== undefined) m.undrawn.push({ entry, at })
+  }
+  return isChanged
+}
+
+const traceEntry = (m: Model, e: ClientKeyEvent): TraceEntry => {
+  const gap = m.now - m.lastKey
+  m.lastKey = m.now
+  const entry: TraceEntry = {
+    key: e.key.slice(0, 24),
+    length: Array.from(e.key).length,
+    mods: [e.ctrl ? 'ctrl' : '', e.meta ? 'meta' : '', e.shift ? 'shift' : '']
+      .filter(Boolean)
+      .join('+'),
+    gap: Number.isFinite(gap) ? gap : -1,
+    verdict: 'ignored',
+  }
+  return entry
+}
+
+const handle = (m: Model, e: ClientKeyEvent, entry: TraceEntry): boolean => {
+  const isLocked = m.now < m.gate.lockedUntil
+  const command = isLocked ? undefined : commandOf(m, e)
+  if (command !== undefined) {
+    entry.verdict = 'command'
+    return runCommand(m, command)
+  }
+  const move = isLocked ? undefined : moveOf(m, e)
+  if (move !== undefined) {
+    entry.verdict = 'move'
+    return edit(m, move)
+  }
+  const text = textOf(e)
+  if (text === undefined) {
+    if (isLocked) {
+      entry.verdict = 'locked'
+      m.gate = { ...m.gate, lockedUntil: m.now + GATE.lockMs }
+    }
+    return false
+  }
+  const verdict = judge(GATE, m.gate, text === '\n' ? 'return' : text, m.now)
+  m.gate = verdict.state
+  if (!verdict.isAccepted) {
+    entry.verdict = isLocked ? 'locked' : verdict.reason
+    if (verdict.undo === 0) return false
+    return edit(m, B.takeBack(m.buf, verdict.undo))
+  }
+  entry.verdict = 'text'
+  const isEdited = edit(m, B.insert(m.buf, text, 't'))
+  m.coach = C.onKey(m.coach, m.buf.text, m.buf.caret, m.now)
+  return isEdited
+}
+
+type Command = keyof EditorProps['keys']
+
+const COMMANDS: Command[] = ['accept', 'dismiss', 'go', 'undo', 'redo', 'focus', 'next', 'previous']
+
+const commandOf = (m: Model, e: ClientKeyEvent): Command | undefined =>
+  COMMANDS.find(name => matches(m.props.keys[name], e))
+
+const runCommand = (m: Model, command: Command): boolean => {
+  const note = m.coach.note
+  const isShown = m.coach.mode === 'stop' || m.coach.mode === 'offer'
+  switch (command) {
+    case 'undo':
+      return edit(m, B.undo(m.buf))
+    case 'redo':
+      return edit(m, B.redo(m.buf))
+    case 'focus':
+      queue(m, { type: 'focus' })
+      return false
+    case 'next':
+    case 'previous':
+      queue(m, { type: 'section', way: command === 'next' ? 1 : -1 })
+      return false
+    case 'dismiss': {
+      if (note === null || !isShown) return false
+      queue(m, { type: 'note', note: note.id, action: 'dismiss' })
+      m.coach = C.finishNote(m.coach, m.buf.text)
+      return true
+    }
+    case 'accept': {
+      if (note === null || !isShown || note.fix === undefined) return false
+      queue(m, { type: 'note', note: note.id, action: 'accept' })
+      const buf = B.replaceRange(m.buf, note.from, note.to, note.fix, 'c')
+      m.coach = C.finishNote(m.coach, buf.text)
+      return edit(m, buf)
+    }
+    case 'go': {
+      if (note === null || !isShown || note.ask === undefined) return false
+      queue(m, { type: 'note', note: note.id, action: 'go' })
+      const end = sentences(m.buf.text).find(s => s.end >= note.to)?.end ?? m.buf.text.length
+      const moved = B.moveTo(m.buf, end, false)
+      const buf = B.insert(moved, '\n\n', 't')
+      m.coach = C.finishNote(m.coach, buf.text)
+      return edit(m, buf)
+    }
+  }
+}
+
+type Unsent = {
+  [K in EditorEvent['type']]: Omit<Extract<EditorEvent, { type: K }>, 'id'>
+}[EditorEvent['type']]
+
+const queue = (m: Model, event: Unsent) => {
+  m.events.push({ ...event, id: m.nextEvent++ } as EditorEvent)
+}
+
+const moveOf = (m: Model, e: ClientKeyEvent): Buffer | undefined => {
+  const b = m.buf
+  const isExtend = e.shift === true
+  const isWord = e.meta === true || e.ctrl === true
+  switch (e.key) {
+    case 'left':
+      return isWord ? B.wordLeft(b, isExtend) : B.left(b, isExtend)
+    case 'right':
+      return isWord ? B.wordRight(b, isExtend) : B.right(b, isExtend)
+    case 'up':
+    case 'down': {
+      const row = m.rows[caretRow(m.rows, b.caret)]
+      const goal = b.goal ?? b.caret - (row?.start ?? 0)
+      const at = verticalMove(m.rows, b.caret, e.key === 'up' ? -1 : 1, goal)
+      const edge = e.key === 'up' ? 0 : b.text.length
+      return B.moveTo(b, at ?? edge, isExtend, goal)
+    }
+    case 'home': {
+      const row = m.rows[caretRow(m.rows, b.caret)]
+      return B.moveTo(b, row?.start ?? 0, isExtend)
+    }
+    case 'end': {
+      const row = m.rows[caretRow(m.rows, b.caret)]
+      return B.moveTo(b, row?.end ?? b.text.length, isExtend)
+    }
+    case 'backspace':
+      return e.meta === true || e.ctrl === true
+        ? B.remove(B.wordLeft(b, true), 'back')
+        : B.remove(b, 'back')
+    case 'delete':
+      return B.remove(b, 'forward')
+    default:
+      return undefined
+  }
+}
+
+// Gives the text that a key types, or undefined for a key that types none.
+const textOf = (e: ClientKeyEvent): string | undefined => {
+  if (e.ctrl === true || e.meta === true) return undefined
+  if (e.key === 'return' || e.key === 'enter') return '\n'
+  if (e.key === 'space') return ' '
+  if (isSpecial(e.key)) return undefined
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(e.key)) return undefined
+  return e.key
+}
+
+// Takes a new buffer. Keeps the coach caret and the note on their text.
+const edit = (m: Model, buf: Buffer): boolean => {
+  if (buf === m.buf) return false
+  if (buf.text !== m.buf.text) {
+    const { from, to, length } = diff(m.buf.text, buf.text)
+    m.coach = C.shift(m.coach, from, to, length)
+    m.isDirty = true
+    m.lastEdit = m.now
+  }
+  m.buf = buf
+  return true
+}
+
+// Gives the one range of `before` that an edit replaced to make `after`.
+const diff = (before: string, after: string) => {
+  let from = 0
+  const most = Math.min(before.length, after.length)
+  while (from < most && before[from] === after[from]) from++
+  let tail = 0
+  while (
+    tail < most - from &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  ) {
+    tail++
+  }
+  return { from, to: before.length - tail, length: after.length - tail - from }
+}
+
+const draw = (m: Model, surface: ClientSurface<State>): RenderElement => {
+  const { Box, Text } = surface.elements
+  const { buf, coach } = m
+  const note = coach.note
+  const isNoteShown = note !== null && (coach.mode === 'stop' || coach.mode === 'offer')
+  const noteLines: string[] = []
+  if (isNoteShown && note !== null) {
+    noteLines.push(note.text)
+    if (note.ask !== undefined) noteLines.push(note.ask)
+    noteLines.push(hints(m))
+  }
+  const question = coach.mode === 'wait' && coach.isQuestionShown ? m.props.coach.question : null
+  m.rows = layout({
+    text: buf.text,
+    caret: buf.caret,
+    selection: B.selection(buf),
+    coachAt: coach.at,
+    mark: isNoteShown && note !== null ? { from: note.from, to: note.to } : null,
+    fix: isNoteShown && coach.mode === 'offer' && note?.fix !== undefined ? note.fix : null,
+    question,
+    noteLines,
+    paragraph: paragraphAt(buf.text, buf.caret),
+    columns: surface.columns > 0 ? surface.columns : 60,
+  })
+  const height = surface.rows > 0 ? surface.rows : m.rows.length
+  const at = caretRow(m.rows, buf.caret)
+  if (at < m.top) m.top = at
+  if (at >= m.top + height) m.top = at - height + 1
+  m.top = Math.max(0, Math.min(m.top, Math.max(0, m.rows.length - height)))
+  const shown = m.rows.slice(m.top, m.top + height)
+  return (
+    <Box flexDirection="column" flexGrow={1}>
+      {shown.map((row, i) => (
+        <Box key={`row-${m.top + i}`}>
+          <Text wrap="clip">
+            {row.cells.length === 0
+              ? ' '
+              : runs(row.cells).map(run => (
+                  <Text {...STYLES[run.style]}>{run.text}</Text>
+                ))}
+          </Text>
+        </Box>
+      ))}
+    </Box>
+  )
+}
+
+const hints = (m: Model): string => {
+  const note = m.coach.note
+  const parts: string[] = []
+  if (m.coach.mode === 'offer' && note?.fix !== undefined) parts.push(`${m.props.keys.accept} accept`)
+  if (m.coach.mode === 'offer' && note?.ask !== undefined) parts.push(`${m.props.keys.go} answer`)
+  parts.push(`${m.props.keys.dismiss} dismiss`)
+  return parts.join('   ')
+}
+
+const STYLES: Record<Style, Record<string, unknown>> = {
+  text: {},
+  faint: { dimColor: true },
+  caret: { inverse: true },
+  coach: { backgroundColor: ACCENT, color: 'inverseText' },
+  mark: { color: ACCENT, underline: true },
+  select: { inverse: true, dimColor: true },
+  ghost: { dimColor: true, italic: true },
+  note: { dimColor: true, size: 'footnote' },
+}

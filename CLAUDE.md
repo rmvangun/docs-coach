@@ -1,4 +1,12 @@
-# writing-gym: Claude Code context
+# writing-coach: Claude Code context
+
+Writing Coach is a Claude Code plugin. `hooks/register.tsx` is the
+hooks module: the `/write` command, the `write_open` tool, the pane,
+and the drafts. `hooks/editor.tsx` is the editor. It runs on the
+drawing surface and has the edit gate and the coach caret.
+`hooks/lib/` has the logic that has no engine calls. `types/index.d.ts`
+is the state contract. `skills/writing-coach/` is the skill that opens
+the pane.
 
 ## Rules
 
@@ -15,3 +23,29 @@
 5. Do not put a token, a key, or another secret in the repo.
 6. Do not add ADRs or planning docs, such as plans, charters, briefs,
    and roadmaps, to this repo.
+
+## Guardrails
+
+- The plugin MUST NOT write text into the draft for the person. A note
+  can offer a fix. Only the accept key applies it.
+- The edit gate MUST refuse a key event with more than one character,
+  and keys that come faster than a person types.
+- A note is 160 characters or fewer. A note quotes 6 or fewer
+  consecutive words of the draft.
+- Model calls use the session model through `$.model`. The plugin MUST
+  NOT hold an API key.
+- Checks that call the model run in the hooks module, never in the
+  editor.
+- `write_open` MUST refuse a path that is not in a working folder of
+  the session.
+
+## Check a change
+
+```
+claude plugin validate .
+claude plugin test .
+npx -p typescript tsc -p .
+```
+
+`tsc` needs `.claude-plugin/types/`, which Claude Code writes when a
+session loads the plugin, for example `claude --plugin-dir .`.

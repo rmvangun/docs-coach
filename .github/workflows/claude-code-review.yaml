@@ -94,7 +94,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           GH_REPO: ${{ github.repository }}
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           prompt: |
             Review this pull request and produce two output files. Do NOT post
@@ -195,7 +195,7 @@ jobs:
           BASE_REF: ${{ inputs.base_ref }}
           GH_REPO: ${{ github.repository }}
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           allowed_bots: github-actions
           prompt: |
@@ -330,7 +330,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_REPO: ${{ github.repository }}
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
             Your only job is to check whether existing review comments on
             this PR have been addressed and resolve the ones that have.

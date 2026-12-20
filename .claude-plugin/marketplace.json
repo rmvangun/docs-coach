@@ -1,0 +1,14 @@
+{
+  "name": "writing-coach",
+  "description": "Writing Coach, a Claude Code plugin for writing docs yourself with a coach",
+  "owner": {
+    "name": "rmvangun"
+  },
+  "plugins": [
+    {
+      "name": "writing-coach",
+      "source": "./",
+      "description": "A writing pane beside the chat, with a coach caret that reads your draft and offers notes"
+    }
+  ]
+}

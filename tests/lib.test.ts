@@ -1,0 +1,153 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import * as B from '../hooks/lib/buffer'
+import * as C from '../hooks/lib/coach'
+import { GATE, judge, startGate } from '../hooks/lib/gate'
+import { draftName, isUnder, resolvePath } from '../hooks/lib/paths'
+import { joinSections, sentences, splitSections } from '../hooks/lib/text'
+
+describe('gate', () => {
+  test('a key at typing speed passes', async () => {
+    let state = startGate()
+    for (let i = 0; i < 10; i++) {
+      const verdict = judge(GATE, state, 'a', i * 100)
+      expect(verdict.isAccepted).toBe(true)
+      state = verdict.state
+    }
+  })
+
+  test('a key event with more than one character is refused', async () => {
+    const verdict = judge(GATE, startGate(), 'pasted words', 0)
+    expect(verdict.isAccepted).toBe(false)
+    if (!verdict.isAccepted) expect(verdict.reason).toBe('multi')
+  })
+
+  test('a named key such as return is one key', async () => {
+    expect(judge(GATE, startGate(), 'return', 0).isAccepted).toBe(true)
+  })
+
+  test('a burst faster than typing is refused and takes back the keys before it', async () => {
+    let state = startGate()
+    const verdicts = []
+    for (let i = 0; i < 4; i++) {
+      const verdict = judge(GATE, state, 'x', i * 2)
+      verdicts.push(verdict)
+      state = verdict.state
+    }
+    expect(verdicts.slice(0, 3).every(one => one.isAccepted)).toBe(true)
+    const fourth = verdicts[3]
+    expect(fourth?.isAccepted).toBe(false)
+    if (fourth !== undefined && !fourth.isAccepted) expect(fourth.undo).toBe(3)
+  })
+
+  test('the gate opens again after the lock', async () => {
+    let state = startGate()
+    for (let i = 0; i < 3; i++) state = judge(GATE, state, 'x', i).state
+    expect(judge(GATE, state, 'y', 500).isAccepted).toBe(true)
+  })
+})
+
+describe('buffer', () => {
+  test('typed text is kept with its provenance', async () => {
+    let b = B.createBuffer('')
+    for (const ch of 'Hi there') b = B.insert(b, ch, 't')
+    expect(b.text).toBe('Hi there')
+    expect(B.spans(b)).toEqual([{ from: 0, to: 8, kind: 'typed' }])
+  })
+
+  test('undo takes back one word and redo puts it back', async () => {
+    let b = B.createBuffer('')
+    for (const ch of 'one two') b = B.insert(b, ch, 't')
+    b = B.undo(b)
+    expect(b.text).toBe('one ')
+    b = B.redo(b)
+    expect(b.text).toBe('one two')
+  })
+
+  test('a fix is recorded as corrected', async () => {
+    let b = B.createBuffer('the cat sat', 'ttttttttttt')
+    b = B.replaceRange(b, 4, 7, 'dog', 'c')
+    expect(b.text).toBe('the dog sat')
+    expect(B.spans(b).map(one => one.kind)).toEqual(['typed', 'corrected', 'typed'])
+  })
+
+  test('takeBack removes the last keys with no undo step', async () => {
+    let b = B.createBuffer('')
+    for (const ch of 'abc') b = B.insert(b, ch, 't')
+    const steps = b.undo.length
+    b = B.takeBack(b, 2)
+    expect(b.text).toBe('a')
+    expect(b.undo.length).toBeLessThanOrEqual(steps)
+  })
+})
+
+describe('coach', () => {
+  const text = 'One is here. Two is here. Three is here.'
+
+  test('the coach caret stays at the sentence start while keys come', async () => {
+    let coach = C.startCoach(text, 0, C.TIMING)
+    for (let now = 0; now < 1000; now += 100) {
+      coach = C.onKey(coach, text, text.length, now)
+      coach = C.tick(coach, text, now + 50, C.TIMING, false)
+      expect(coach.mode).toBe('trail')
+      expect(coach.at).toBe(text.indexOf('Three'))
+    }
+  })
+
+  test('after a pause the coach reads one sentence at a time to the note', async () => {
+    let coach = C.startCoach(text, 0, C.TIMING)
+    const note = { id: 'n1', from: text.indexOf('Three'), to: text.length - 1, text: 'Say why.' }
+    coach = C.takeNote(coach, note, text, 0)
+    const stops: number[] = []
+    for (let now = 0; now <= 1000; now += 10) {
+      const before = coach.at
+      coach = C.tick(coach, text, now, C.TIMING, false)
+      if (coach.at !== before) stops.push(coach.at)
+    }
+    expect(stops).toEqual([text.indexOf('Two'), text.indexOf('Three')])
+    expect(coach.mode).toBe('stop')
+  })
+
+  test('with reduced motion the coach goes to the note at once', async () => {
+    let coach = C.startCoach(text, 0, C.TIMING)
+    const note = { id: 'n1', from: text.indexOf('Three'), to: text.length - 1, text: 'Say why.' }
+    coach = C.takeNote(coach, note, text, 0)
+    coach = C.tick(coach, text, 10, C.TIMING, true)
+    expect(coach.at).toBe(text.indexOf('Three'))
+    expect(coach.mode).toBe('stop')
+  })
+})
+
+describe('text', () => {
+  test('sentences split at end marks', async () => {
+    expect(sentences('One. Two? Three!').length).toBe(3)
+  })
+
+  test('H2 headings split a file into sections and join back', async () => {
+    const markdown = '# Title\n\nIntro.\n\n## Install\n\nRun it.\n\n```\n## not a heading\n```\n\n## Use\n\nType.\n'
+    const sections = splitSections(markdown)
+    expect(sections.map(one => one.heading)).toEqual(['', 'Install', 'Use'])
+    expect(joinSections(sections)).toBe(markdown)
+  })
+
+  test('a file with no H2 is one section', async () => {
+    expect(splitSections('Just text.\n')).toEqual([{ heading: '', body: 'Just text.' }])
+  })
+})
+
+describe('paths', () => {
+  test('a relative path resolves against the working folder', async () => {
+    expect(resolvePath('/work/repo', 'docs/../README.md', '/home/r')).toBe('/work/repo/README.md')
+    expect(resolvePath('/work', '~/notes.md', '/home/r')).toBe('/home/r/notes.md')
+  })
+
+  test('a path that leaves the folder is not under it', async () => {
+    expect(isUnder(resolvePath('/work/repo', '../other/x.md', '/h'), '/work/repo')).toBe(false)
+    expect(isUnder('/work/repo-two/x.md', '/work/repo')).toBe(false)
+    expect(isUnder('/work/repo/x.md', '/work/repo')).toBe(true)
+  })
+
+  test('a draft name has only letters, digits and hyphens', async () => {
+    expect(draftName('/work/repo/README.md')).toBe('work-repo-README-md')
+  })
+})

@@ -296,6 +296,7 @@ const check = async ($: Dollar) => {
         body: section.body,
         notes: seen.notes,
         questions: seen.questions,
+        ...(open.mode === 'ask' ? { current: open.question === NO_QUESTION ? null : open.question } : {}),
       }),
       maxTokens: 600,
       effort: 'low',
@@ -308,6 +309,8 @@ const check = async ($: Dollar) => {
   const result = parseReply(reply.text, section.body)
   if (result === undefined) return
   const isAsk = open.mode === 'ask'
+  // The question stays on the screen until the text answers it.
+  if (isAsk && !result.isAnswered && open.question !== null && open.question !== NO_QUESTION) return
   const note =
     !isAsk && result.note !== null && !seen.notes.includes(result.note.text) ? result.note : null
   const question =

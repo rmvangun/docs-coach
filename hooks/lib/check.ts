@@ -25,15 +25,22 @@ export const ASK_SYSTEM = [
   'You MUST NOT write the doc for them. You interview them: you ask one question at',
   'a time, and they answer it by writing in the section.',
   '',
-  'Read the section text to see what they wrote. Then ask about the next fact that',
-  'the reader of this section needs: a name, a number, a step, an example, or a',
+  'The prompt gives the current question: the one that the person sees now. First',
+  'decide if the section text answers it. The person can delete or change other',
+  'text while they answer, and that is not an answer. When the text does not answer',
+  'it yet, reply {"answered": false} and nothing more, so the question stays.',
+  '',
+  'When the text answers the current question, or there is no current question, ask',
+  'about the next fact that the reader of this section needs: a name, a number, a',
+  'step, an example, or a',
   `reason. Ask one plain question of ${QUESTION_MAX} characters or fewer that they can`,
   'answer in one or two sentences without research. Do not ask about a fact that',
   'the text already gives, or a question from the list of questions already asked.',
   'When the section is empty, ask who reads it and what it must tell them.',
   '',
-  'Reply with one JSON object and no other text: {"question": "..."}, or',
-  '{"question": null} when the section has all that its reader needs.',
+  'Reply with one JSON object and no other text: {"answered": false}, or',
+  '{"answered": true, "question": "..."}, or {"answered": true, "question": null}',
+  'when the section has all that its reader needs.',
   '',
   ...RULES,
 ].join('\n')
@@ -66,6 +73,8 @@ export type CheckInput = {
   body: string
   notes: string[]
   questions: string[]
+  // The question that the person sees now, in the ask mode.
+  current?: string | null
 }
 
 export const prompt = (input: CheckInput): string => {
@@ -78,13 +87,20 @@ export const prompt = (input: CheckInput): string => {
     `Facts that the doc must hold:\n${input.facts.trim() || '(none)'}`,
     `Notes already given:\n${list(input.notes)}`,
     `Questions already asked:\n${list(input.questions)}`,
+    ...(input.current === undefined ? [] : [`Current question: ${input.current ?? '(none)'}`]),
     `Section text:\n<<<\n${body}\n>>>`,
   ].join('\n\n')
 }
 
 // `isDone` is true when the model gave a null question: the section has
-// all that its reader needs.
-export type CheckResult = { note: Note | null; question: string | null; isDone: boolean }
+// all that its reader needs. `isAnswered` is false when the model found no
+// answer to the current question in the text.
+export type CheckResult = {
+  note: Note | null
+  question: string | null
+  isDone: boolean
+  isAnswered: boolean
+}
 
 // Reads the model's reply. Gives undefined when the reply is not JSON in
 // the expected form. A note or a question that breaks a guardrail becomes
@@ -105,6 +121,7 @@ export const parseReply = (reply: string, body: string): CheckResult | undefined
     note: noteOf(v.note, body),
     question: questionOf(v.question, body),
     isDone: v.question === null,
+    isAnswered: v.answered !== false,
   }
 }
 

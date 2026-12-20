@@ -252,7 +252,7 @@ describe('the coach check', () => {
       reply({ note: { quote: 'Then', text: `Use: ${copied}.` }, question: `Is it ${copied}?` }),
       body,
     )
-    expect(result).toEqual({ note: null, question: null, isDone: false })
+    expect(result).toMatchObject({ note: null, question: null, isDone: false })
   })
 
   test('a note on a word that the text stops in is dropped', async () => {
@@ -266,6 +266,14 @@ describe('the coach check', () => {
   test('a null question tells that the section is done', async () => {
     expect(parseReply(reply({ question: null }), body)).toMatchObject({ question: null, isDone: true })
     expect(parseReply(reply({ question: 'Who reads it?' }), body)).toMatchObject({ isDone: false })
+  })
+
+  test('an answer of false keeps the current question', async () => {
+    expect(parseReply(reply({ answered: false }), body)).toMatchObject({ isAnswered: false, question: null })
+    expect(parseReply(reply({ answered: true, question: 'Who reads it?' }), body)).toMatchObject({
+      isAnswered: true,
+      question: 'Who reads it?',
+    })
   })
 
   test('a note longer than 160 characters is dropped', async () => {

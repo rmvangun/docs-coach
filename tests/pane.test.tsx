@@ -280,9 +280,13 @@ describe('write_open', () => {
     on('model.complete', (_, e) => {
       const isAsk = e.system?.includes('You interview them') ?? false
       asked.push({ model: e.model, prompt: e.prompt, isAsk })
-      const answer = isAsk
-        ? { question: questions[asked.filter(one => one.isAsk).length - 1] ?? null }
-        : { note: { quote: 'short file', text: 'Say what the file is for.' } }
+      const isWaiting = e.prompt.includes('Current question: Who reads this file?')
+      const given = asked.filter(one => one.isAsk && !one.prompt.includes('Current question: Who')).length
+      const answer = !isAsk
+        ? { note: { quote: 'short file', text: 'Say what the file is for.' } }
+        : isWaiting
+          ? { answered: false }
+          : { answered: true, question: questions[given - 1] ?? null }
       const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
       return { value: { isAnswered: true as const, text: JSON.stringify(answer), usage } }
     })
@@ -301,25 +305,33 @@ describe('write_open', () => {
     expect(shown(await ui.drawn())).toContain('Who reads this file?')
     expect(shown(await ui.drawn({ in: 'editor' }))).not.toContain('Who reads this file?')
 
-    // The dismiss key with no note skips the question.
-    // Runs the editor and the hooks module for a second.
-    const settle = async () => {
-      for (let i = 0; i < 10; i++) {
+    // Runs the editor and the hooks module for `ms`.
+    const settle = async (ms = 1000) => {
+      for (let i = 0; i < ms / 100; i++) {
         await ui.advance(100)
         await clock.advance(100)
       }
     }
+
+    // An edit that does not answer the question keeps it.
+    await ui.key({ key: 'x' })
+    await settle(5000)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]?.prompt).toContain('Current question: Who reads this file?')
+    expect(shown(await ui.drawn())).toContain('Who reads this file?')
+
+    // The dismiss key with no note skips the question.
     await ui.key({ key: 'n', ctrl: true })
     await settle()
-    expect(asked).toHaveLength(2)
-    expect(asked[1]?.prompt).toContain('Who reads this file?')
+    expect(asked).toHaveLength(3)
+    expect(asked[2]?.prompt).toContain('Current question: (none)')
     expect(shown(await ui.drawn())).toContain('What does the reader do first?')
 
     // The mode key changes to notes.
     await ui.key({ key: 'r', ctrl: true })
     await settle()
-    expect(asked).toHaveLength(3)
-    expect(asked[2]?.isAsk).toBe(false)
+    expect(asked).toHaveLength(4)
+    expect(asked[3]?.isAsk).toBe(false)
     expect(shown(await ui.drawn())).not.toContain('What does the reader do first?')
     expect(shown(await ui.drawn({ in: 'editor' }))).toContain('Say what the file is for.')
     expect(beforeCoach(await ui.drawn({ in: 'editor' }))).toBe('#SampleA')

@@ -269,7 +269,7 @@ var writeDraft = (dir, draft) => {
 var HERE = path2.dirname(fileURLToPath(import.meta.url));
 var ROOT = process.env.CLAUDE_PLUGIN_ROOT ?? path2.resolve(HERE, "..");
 var SESSION = (process.env.CLAUDE_CODE_SESSION_ID ?? "nosession").replace(/[^\w-]/g, "");
-var DATA = process.env.CLAUDE_PLUGIN_DATA ?? path2.join(os.homedir(), ".claude", "plugins", "data", "writing-coach");
+var DATA = process.env.CLAUDE_PLUGIN_DATA ?? path2.join(os.homedir(), ".claude", "plugins", "data", "docs-coach");
 var SPOOL = path2.join(ROOT, "spool", SESSION);
 var CHUNKS = /* @__PURE__ */ new Map([
   ["/mermaid.js", "mermaid.js"],

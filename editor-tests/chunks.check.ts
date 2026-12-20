@@ -46,7 +46,7 @@ describe('the address of a chunk', () => {
 })
 
 describe('the server sends the chunks', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'writing-coach-assets-'))
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-coach-assets-'))
   const session = 'assets-check'
   const spool = path.join(root, 'spool', session)
   let child: ChildProcess

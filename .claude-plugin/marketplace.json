@@ -1,9 +1,9 @@
 {
-  "name": "writing-coach",
+  "name": "docs-coach",
   "owner": { "name": "rmvangun" },
   "plugins": [
     {
-      "name": "writing-coach",
+      "name": "docs-coach",
       "source": "./",
       "description": "Write a section yourself in a live editor. A coach asks questions, tracks coverage, and leaves short notes."
     }

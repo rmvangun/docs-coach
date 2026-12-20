@@ -20,6 +20,8 @@ export type Draft = {
   skippedQuestions: string[]
   // The names that the coach already offered as a link.
   tried: string[]
+  // The blocks that the accept key inserted. A draft from before this field has none.
+  scaffolds?: string[]
 }
 
 export const draftFile = (dir: string, abs: string): string => path.join(dir, 'docs', `${draftName(abs)}.json`)

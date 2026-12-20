@@ -58,7 +58,8 @@ export const parseCoverReply = (reply: string): CoverReply[] => {
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase()
 
 // True when `evidence` is words of the person's own text: a part of the
-// draft that is not a heading and not a fenced block.
+// draft that is not a heading line. The caller gives a draft without the
+// blocks that the accept key inserted.
 export const hasEvidence = (evidence: string, doc: string): boolean => {
   const quote = squash(evidence)
   return quote.length >= 8 && squash(proseOf(doc)).includes(quote)

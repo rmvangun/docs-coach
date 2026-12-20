@@ -15,6 +15,7 @@ import {
   notesField,
   questionOf,
   scaffoldSpec,
+  scaffoldsField,
   setModel,
 } from '../src/editor/core'
 import { makeNote } from '../lib/notes'
@@ -185,5 +186,34 @@ describe('notes', () => {
     assert.deepEqual(h.state.field(notesField).map(n => n.text), ['two', 'three'])
     apply(h, { effects: dismissNoteEffect.of('n1') })
     assert.deepEqual(h.state.field(notesField).map(n => n.text), ['three'])
+  })
+})
+
+describe('scaffold list', () => {
+  const made = (doc: string): Harness => {
+    const first = EditorState.create({
+      doc,
+      extensions: [modelField, scaffoldsField, notesField, editRules(() => {}), history()],
+    })
+    const model = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [] }
+    return { state: first.update({ effects: setModel.of(model) }).state, refused: [] }
+  }
+
+  test('the accepted block is on the list, and undo takes it off', () => {
+    const h = made('I wrote this.')
+    const spec = scaffoldSpec(h.state)
+    assert.ok(spec)
+    apply(h, spec)
+    const list = h.state.field(scaffoldsField)
+    assert.equal(list.length, 1)
+    assert.ok(list[0]?.includes('npm ci'))
+    run(h, undo)
+    assert.deepEqual(h.state.field(scaffoldsField), [])
+  })
+
+  test('typing a block does not put it on the list', () => {
+    const h = made('Run:')
+    apply(h, { changes: { from: 4, insert: '\n\n```bash\nnpm ci\n```' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.deepEqual(h.state.field(scaffoldsField), [])
   })
 })

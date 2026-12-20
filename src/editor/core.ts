@@ -49,6 +49,30 @@ export const modelField = StateField.define<Model>({
   },
 })
 
+// ---- the blocks that the accept key inserted -----------------------------
+
+export const setScaffolds = StateEffect.define<string[]>()
+
+// The text of each block that the accept key inserted and that is still
+// whole in the draft. Undo or an edit inside a block removes it from the
+// list, and the block then counts as the person's text.
+export const scaffoldsField = StateField.define<string[]>({
+  create: () => [],
+  update(list, tr) {
+    let next = list
+    for (const effect of tr.effects) if (effect.is(setScaffolds)) next = effect.value
+    if (!tr.docChanged) return next
+    if (tr.annotation(markOf) === 'scaffold') {
+      tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
+        next = [...next, inserted.toString()]
+      })
+    }
+    const doc = tr.newDoc.toString()
+    const kept = next.filter(text => doc.includes(text))
+    return kept.length === next.length ? next : kept
+  },
+})
+
 export const questionOf = (state: EditorState): Question | undefined => {
   const model = state.field(modelField)
   return nextQuestion(model.brief, model.statuses, model.skippedQuestions)

@@ -15,7 +15,7 @@ import { applyCoverage, initStatuses, markHeadings, setSkipped } from '../../lib
 import { GATE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
-import { proseOf } from '../../lib/text'
+import { proseOf, withoutScaffolds } from '../../lib/text'
 import type { Brief, TopicStatus } from '../../lib/types'
 import { readDraft, writeDraft, type Draft } from './store'
 
@@ -122,6 +122,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     statuses: initStatuses(parsed.brief, kept?.statuses ?? []),
     skippedQuestions: kept?.skippedQuestions ?? [],
     tried: kept?.tried ?? [],
+    scaffolds: kept?.scaffolds ?? [],
   }
   // The file changed outside the editor since the doc was open: start again from the file.
   if (old !== undefined && old.draft.baseHash !== draft.baseHash) draft.text = fileText ?? ''
@@ -156,6 +157,7 @@ const stateOf = (doc: Doc) => ({
   brief: doc.brief,
   statuses: doc.draft.statuses,
   skippedQuestions: doc.draft.skippedQuestions,
+  scaffolds: doc.draft.scaffolds ?? [],
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
 })
 
@@ -172,19 +174,20 @@ const scheduleCoverage = (doc: Doc): void => {
 const checkCoverage = async (doc: Doc): Promise<void> => {
   doc.coverTimer = undefined
   const text = doc.draft.text
+  const own = withoutScaffolds(text, doc.draft.scaffolds ?? [])
   if (doc.isChecking) return scheduleCoverage(doc)
-  if (text === doc.lastChecked || proseOf(text).trim().length < COVER_MIN_CHARS) return
+  if (text === doc.lastChecked || proseOf(own).trim().length < COVER_MIN_CHARS) return
   doc.isChecking = true
   doc.lastCheckAt = Date.now()
   send(doc, 'busy', { what: 'coverage' })
   try {
-    const answer = await ask({ id: newId('cov'), kind: 'coverage', brief: doc.brief, text }, WAIT_MODEL_MS)
+    const answer = await ask({ id: newId('cov'), kind: 'coverage', brief: doc.brief, text: own }, WAIT_MODEL_MS)
     if (answer.ok && answer.kind === 'coverage') {
       doc.lastChecked = text
       // Read the reply against the text that it checked. Later typing
       // moves the evidence, so a stale reply may lose a state, never gain one.
       const replies = answer.topics as Parameters<typeof applyCoverage>[1]
-      const next = applyCoverage(doc.draft.statuses, replies, doc.draft.text)
+      const next = applyCoverage(doc.draft.statuses, replies, withoutScaffolds(doc.draft.text, doc.draft.scaffolds ?? []))
       doc.draft.statuses = markHeadings(next, doc.brief, doc.draft.text)
       persist(doc)
       send(doc, 'statuses', { statuses: doc.draft.statuses })
@@ -346,7 +349,12 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
 
   if (url.pathname === '/api/text') {
     if (!isString(body.text)) return deny(400, 'text is required.')
+    const scaffolds = body.scaffolds ?? []
+    if (!Array.isArray(scaffolds) || scaffolds.length > 40 || scaffolds.some(one => !isString(one) || one.length > 20_000)) {
+      return deny(400, 'scaffolds must be a list of text.')
+    }
     doc.draft.text = body.text
+    doc.draft.scaffolds = scaffolds as string[]
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text)
     persist(doc)
     scheduleCoverage(doc)

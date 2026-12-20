@@ -16,6 +16,8 @@ import {
   ghostDecorations,
   ghostOf,
   ghostSelected,
+  scaffoldsField,
+  setScaffolds,
   modelField,
   notesField,
   questionOf,
@@ -68,6 +70,7 @@ type DocState = {
   brief: Model['brief']
   statuses: TopicStatus[]
   skippedQuestions: string[]
+  scaffolds?: string[]
   isSaved: boolean
 }
 
@@ -107,7 +110,7 @@ const sendText = async (): Promise<void> => {
   isSending = true
   isDirty = false
   try {
-    const reply = await post('/api/text', { text: view.state.doc.toString() })
+    const reply = await post('/api/text', { text: view.state.doc.toString(), scaffolds: view.state.field(scaffoldsField) })
     if (Array.isArray(reply.statuses)) setStatuses(reply.statuses as TopicStatus[])
     problem = ''
   } catch {
@@ -282,6 +285,7 @@ const start = async (): Promise<void> => {
       doc: state.text,
       extensions: [
         modelField,
+        scaffoldsField,
         ghostSelected,
         ghostDecorations,
         notesField,
@@ -337,7 +341,7 @@ const start = async (): Promise<void> => {
     }),
   })
   view.dispatch({
-    effects: setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions }),
+    effects: [setScaffolds.of(state.scaffolds ?? []), setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions })],
   })
   byId('save').addEventListener('click', () => void saveFile())
   renderAll()

@@ -83,17 +83,29 @@ var parseCode = (value) => {
 var hasHeading = (doc, heading) => doc.split("\n").some((line) => line.trim() === heading.trim());
 
 // lib/text.ts
-var proseOf = (text, blockMark = "") => {
+var SCAFFOLD_MARK = "[inserted block]";
+var withoutScaffolds = (text, scaffolds) => {
+  let result = text;
+  for (const scaffold of scaffolds) {
+    if (scaffold.trim() === "") continue;
+    const at = result.indexOf(scaffold);
+    if (at >= 0) result = `${result.slice(0, at)}
+${SCAFFOLD_MARK}
+${result.slice(at + scaffold.length)}`;
+  }
+  return result;
+};
+var proseOf = (text) => {
   let fence;
   return text.split("\n").map((line) => {
     const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1];
     if (fence !== void 0) {
       if (mark !== void 0 && mark[0] === fence[0] && mark.length >= fence.length) fence = void 0;
-      return "";
+      return line;
     }
     if (mark !== void 0) {
       fence = mark;
-      return blockMark;
+      return line;
     }
     return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? "" : line;
   }).join("\n");
@@ -271,7 +283,8 @@ var openDoc = (request) => {
     brief: parsed.brief,
     statuses: initStatuses(parsed.brief, kept?.statuses ?? []),
     skippedQuestions: kept?.skippedQuestions ?? [],
-    tried: kept?.tried ?? []
+    tried: kept?.tried ?? [],
+    scaffolds: kept?.scaffolds ?? []
   };
   if (old !== void 0 && old.draft.baseHash !== draft.baseHash) draft.text = fileText ?? "";
   draft.statuses = markHeadings(draft.statuses, parsed.brief, draft.text);
@@ -304,6 +317,7 @@ var stateOf = (doc) => ({
   brief: doc.brief,
   statuses: doc.draft.statuses,
   skippedQuestions: doc.draft.skippedQuestions,
+  scaffolds: doc.draft.scaffolds ?? [],
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash
 });
 var errorText = (error) => error instanceof Error ? error.message : "The check failed.";
@@ -315,17 +329,18 @@ var scheduleCoverage = (doc) => {
 var checkCoverage = async (doc) => {
   doc.coverTimer = void 0;
   const text = doc.draft.text;
+  const own = withoutScaffolds(text, doc.draft.scaffolds ?? []);
   if (doc.isChecking) return scheduleCoverage(doc);
-  if (text === doc.lastChecked || proseOf(text).trim().length < COVER_MIN_CHARS) return;
+  if (text === doc.lastChecked || proseOf(own).trim().length < COVER_MIN_CHARS) return;
   doc.isChecking = true;
   doc.lastCheckAt = Date.now();
   send(doc, "busy", { what: "coverage" });
   try {
-    const answer = await ask({ id: newId("cov"), kind: "coverage", brief: doc.brief, text }, WAIT_MODEL_MS);
+    const answer = await ask({ id: newId("cov"), kind: "coverage", brief: doc.brief, text: own }, WAIT_MODEL_MS);
     if (answer.ok && answer.kind === "coverage") {
       doc.lastChecked = text;
       const replies = answer.topics;
-      const next = applyCoverage(doc.draft.statuses, replies, doc.draft.text);
+      const next = applyCoverage(doc.draft.statuses, replies, withoutScaffolds(doc.draft.text, doc.draft.scaffolds ?? []));
       doc.draft.statuses = markHeadings(next, doc.brief, doc.draft.text);
       persist(doc);
       send(doc, "statuses", { statuses: doc.draft.statuses });
@@ -463,7 +478,12 @@ var handle = async (req, res) => {
   }
   if (url.pathname === "/api/text") {
     if (!isString(body.text)) return deny(400, "text is required.");
+    const scaffolds = body.scaffolds ?? [];
+    if (!Array.isArray(scaffolds) || scaffolds.length > 40 || scaffolds.some((one) => !isString(one) || one.length > 2e4)) {
+      return deny(400, "scaffolds must be a list of text.");
+    }
     doc.draft.text = body.text;
+    doc.draft.scaffolds = scaffolds;
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text);
     persist(doc);
     scheduleCoverage(doc);

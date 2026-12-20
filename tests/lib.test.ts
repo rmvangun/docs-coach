@@ -9,7 +9,7 @@ import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
 import { nextQuestion } from '../lib/questions'
 import { classifyEdit } from '../lib/rules'
 import { offerFor, offerText } from '../lib/scaffold'
-import { longestSharedRun, paragraphAt, proseOf, sentenceAround } from '../lib/text'
+import { longestSharedRun, paragraphAt, proseOf, sentenceAround, SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
 
 const BRIEF = {
   topics: [
@@ -97,12 +97,12 @@ describe('coverage', () => {
     expect(applyCoverage(initStatuses(brief), replies, doc)[0]?.state).toBe('open')
   })
 
-  test('evidence in a heading or a code block does not count', async () => {
+  test('evidence in a heading does not count, and a typed block does', async () => {
     const text = '## Install\n\n```sh\nnpm install\n```\n'
     const one = (evidence: string) =>
       applyCoverage(initStatuses(brief), [{ id: 'install', state: 'covered', evidence, detail: '' }], text)[0]?.state
     expect(one('## Install')).toBe('open')
-    expect(one('npm install')).toBe('open')
+    expect(one('npm install')).toBe('covered')
   })
 
   test('check needs evidence and a detail', async () => {
@@ -378,22 +378,30 @@ describe('text', () => {
     expect(sentenceAround(doc, 6)).toEqual({ start: 5, end: 9 })
   })
 
-  test('prose leaves out headings and fenced code', async () => {
-    const text = '# Title\n\nWords here.\n\n```sh\nnpm i\n```\n\nMore.'
+  test('prose leaves out heading lines and keeps fenced code', async () => {
+    const text = '# Title\n\nWords here.\n\n```sh\nnpm i\n# a comment\n```\n\nMore.'
     const prose = proseOf(text)
     expect(prose).toContain('Words here.')
     expect(prose).toContain('More.')
+    expect(prose).toContain('npm i')
+    expect(prose).toContain('# a comment')
     expect(prose).not.toContain('Title')
-    expect(prose).not.toContain('npm i')
+    expect(prose.split('\n')).toHaveLength(text.split('\n').length)
   })
 
-  test('a block mark shows where a block was, and keeps the lines', async () => {
-    const text = 'Then run:\n\n```sh\nnpm i\n```\n\nDone.'
-    const marked = proseOf(text, '[code block]')
-    expect(marked).toContain('[code block]')
-    expect(marked).not.toContain('npm i')
-    expect(marked.split('\n')).toHaveLength(text.split('\n').length)
-    expect(proseOf(text)).not.toContain('[code block]')
+  test('an inserted block gives way to a mark and a typed block stays', async () => {
+    const block = '\n\n## Install\n\n```bash\nnpm ci\n```'
+    const inserted = withoutScaffolds(`Then run:${block}`, [block])
+    expect(inserted).toContain(SCAFFOLD_MARK)
+    expect(inserted).not.toContain('npm ci')
+    const typed = withoutScaffolds(`Then run:${block}`, [])
+    expect(typed).toContain('npm ci')
+  })
+
+  test('a block that the person changed after the insert counts as typed', async () => {
+    const block = '\n\n```bash\nnpm ci\n```'
+    const changed = `Then run:${block.replace('ci', 'ci --silent')}`
+    expect(withoutScaffolds(changed, [block])).toContain('npm ci --silent')
   })
 })
 

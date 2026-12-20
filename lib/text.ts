@@ -92,12 +92,29 @@ export const longestSharedRun = (a: string, b: string): number => {
   return best
 }
 
-// Gives `text` without heading lines and fenced code blocks. Each removed
-// line leaves a blank line, so that the paragraphs stay apart. The coach
-// reads this text, because a header or a block that the editor inserted
-// is not the person's own words. With `blockMark`, the opening line of each
-// removed block becomes that mark, so a reader sees that a block is there.
-export const proseOf = (text: string, blockMark = ''): string => {
+// Marks the place where the coach inserted a block, in text that the coach
+// reads.
+export const SCAFFOLD_MARK = '[inserted block]'
+
+// Gives `text` without the blocks that the accept key inserted. Each block
+// that is still whole in the text gives way to the mark. A block that the
+// person typed, or changed after the insert, stays.
+export const withoutScaffolds = (text: string, scaffolds: string[]): string => {
+  let result = text
+  for (const scaffold of scaffolds) {
+    if (scaffold.trim() === '') continue
+    const at = result.indexOf(scaffold)
+    if (at >= 0) result = `${result.slice(0, at)}\n${SCAFFOLD_MARK}\n${result.slice(at + scaffold.length)}`
+  }
+  return result
+}
+
+// Gives `text` without heading lines. Each removed line leaves a blank
+// line, so that the paragraphs stay apart. Text in a fenced code block
+// stays, and a `#` line in a block is not a heading. A header that the
+// editor inserted is not the person's own words, and the coach reads this
+// text.
+export const proseOf = (text: string): string => {
   let fence: string | undefined
   return text
     .split('\n')
@@ -105,11 +122,11 @@ export const proseOf = (text: string, blockMark = ''): string => {
       const mark = /^\s{0,3}(```+|~~~+)/.exec(line)?.[1]
       if (fence !== undefined) {
         if (mark !== undefined && mark[0] === fence[0] && mark.length >= fence.length) fence = undefined
-        return ''
+        return line
       }
       if (mark !== undefined) {
         fence = mark
-        return blockMark
+        return line
       }
       return /^\s{0,3}#{1,6}(\s|$)/.test(line) ? '' : line
     })

@@ -10,6 +10,8 @@ import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { codeColors, markdownLanguage } from './languages'
 import { preview, setTheme } from './preview'
+import { grammar } from './grammar'
+import { spelling } from './spelling'
 import { applyReview, type ReviewReply } from './review'
 import {
   acceptScaffold,
@@ -309,8 +311,10 @@ const start = async (): Promise<void> => {
         markdownLanguage(),
         syntaxHighlighting(codeColors),
         preview,
+        spelling,
+        grammar,
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
+        EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([
           { key: 'Tab', run: accept },
           { key: 'Escape', run: target => (target.state.field(ghostSelected) ? (target.dispatch({ effects: selectGhost.of(false) }), true) : false) },

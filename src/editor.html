@@ -8,7 +8,7 @@
   :root {
     color-scheme: light dark;
     --bg: #faf8f5; --surface: #f2efe9; --text: #2b2926; --muted: #766f64; --line: #e0dbd1;
-    --accent: #a85f17; --ok: #4a7340; --warn: #9a6410; --select: #ead9b9;
+    --accent: #a85f17; --ok: #4a7340; --warn: #9a6410; --select: #cfa257; --spell: #c2362b; --grammar: #2a6fb0;
     --syn-keyword: #8e3b78; --syn-string: #3f6b35; --syn-number: #9a5410; --syn-comment: #766f64;
     --syn-function: #28648a; --syn-type: #7b5b10; --syn-punct: #6b655b;
     --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -18,7 +18,7 @@
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #1c1b19; --surface: #242220; --text: #e9e5dc; --muted: #a09a8e; --line: #36332e;
-      --accent: #e3a95c; --ok: #9cc481; --warn: #e3a95c; --select: #4d4331;
+      --accent: #e3a95c; --ok: #9cc481; --warn: #e3a95c; --select: #6a5a38; --spell: #f0847a; --grammar: #7fb4ec;
       --syn-keyword: #d58fc0; --syn-string: #9cc481; --syn-number: #e3a95c; --syn-comment: #a09a8e;
       --syn-function: #7fb8d6; --syn-type: #d9b96a; --syn-punct: #b3ad9f;
     }
@@ -39,6 +39,16 @@
   .cm-editor .cm-selectionLayer .cm-selectionBackground,
   .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground { background: var(--select) !important; }
   .cm-editor .cm-line ::selection { background: var(--select); }
+  /* The spelling and grammar checks. The page allows no image from a data URL, so the
+     underline is text decoration, not the default squiggle image. */
+  .cm-editor .cm-lintRange, .cm-editor .cm-lintRange-warning, .cm-editor .cm-lintRange-info { background-image: none !important; padding-bottom: 0; }
+  .cm-editor .cm-lintRange.cm-spell { text-decoration: underline wavy var(--spell); text-underline-offset: 4px; }
+  .cm-tooltip { background: var(--surface) !important; color: var(--text) !important; border: 1px solid var(--line) !important; border-radius: 6px; font: 13px/1.4 var(--ui); }
+  .cm-tooltip-lint .cm-diagnosticSource { color: var(--muted); }
+  .cm-editor .cm-lintRange.cm-grammar { text-decoration: underline wavy var(--grammar); text-underline-offset: 4px; }
+  .cm-tooltip-lint .cm-diagnostic { padding: 6px 10px; border-left: 3px solid var(--spell); margin: 0; }
+  .cm-tooltip-lint .cm-diagnostic-info { border-left-color: var(--grammar); }
+  .cm-spell-hint { margin-top: 2px; font-size: 12px; color: var(--muted); }
   .cm-note-quote { text-decoration: underline wavy var(--warn); text-underline-offset: 4px; }
   .ghost { margin: 14px 0 0 6px; padding: 10px 12px; border: 1px dashed var(--muted); border-radius: 8px; opacity: .65; cursor: pointer; }
   .ghost pre { margin: 0; white-space: pre-wrap; font: 13px/1.55 var(--mono); }

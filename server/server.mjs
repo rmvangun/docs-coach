@@ -271,6 +271,10 @@ var ROOT = process.env.CLAUDE_PLUGIN_ROOT ?? path2.resolve(HERE, "..");
 var SESSION = (process.env.CLAUDE_CODE_SESSION_ID ?? "nosession").replace(/[^\w-]/g, "");
 var DATA = process.env.CLAUDE_PLUGIN_DATA ?? path2.join(os.homedir(), ".claude", "plugins", "data", "writing-coach");
 var SPOOL = path2.join(ROOT, "spool", SESSION);
+var CHUNKS = /* @__PURE__ */ new Map([
+  ["/mermaid.js", "mermaid.js"],
+  ["/dictionary.js", "dictionary.js"]
+]);
 var BODY_MAX = 3e6;
 var COVER_PAUSE_MS = 3e3;
 var COVER_GAP_MS = 8e3;
@@ -500,9 +504,30 @@ var handle = async (req, res) => {
     res.writeHead(200, {
       ...headers,
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"
+      "content-security-policy": "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'"
     });
     return void res.end(fs2.readFileSync(path2.join(HERE, "editor.html")));
+  }
+  if (url.pathname === "/harper.wasm" && req.method === "GET") {
+    let file;
+    try {
+      file = fs2.readFileSync(path2.join(HERE, "harper.wasm.br"));
+    } catch {
+      return deny(404, "The grammar file is missing.");
+    }
+    res.writeHead(200, { ...headers, "content-type": "application/wasm", "content-encoding": "br", "content-length": file.length });
+    return void res.end(file);
+  }
+  const chunk = req.method === "GET" ? CHUNKS.get(url.pathname) : void 0;
+  if (chunk !== void 0) {
+    let file;
+    try {
+      file = fs2.readFileSync(path2.join(HERE, chunk));
+    } catch {
+      return deny(404, "The file is missing.");
+    }
+    res.writeHead(200, { ...headers, "content-type": "text/javascript; charset=utf-8", "content-length": file.length });
+    return void res.end(file);
   }
   const doc = docs.get(url.searchParams.get("d") ?? "");
   if (doc === void 0) return deny(404, "This document is not open.");

@@ -283,7 +283,8 @@ const startLoop = ($: Dollar, dir: string): (() => void) => {
       for (const entry of entries) {
         if (!/^req-[\w-]+\.json$/.test(entry.name) || seen.has(entry.name)) continue
         seen.add(entry.name)
-        const isQuick = entry.name.startsWith('req-save-') || entry.name.startsWith('req-fresh-')
+        // A known-links pass makes no model call, so it does not wait behind one.
+        const isQuick = ['req-save-', 'req-fresh-', 'req-lnk-'].some(prefix => entry.name.startsWith(prefix))
         const run = () => handle(entry.name).finally(() => seen.delete(entry.name))
         if (isQuick) void run()
         else chain = chain.then(run)

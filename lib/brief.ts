@@ -9,6 +9,7 @@ import type { Brief, Code, Level, Template, Topic } from './types'
 export const MAX_TOPICS = 12
 export const MAX_FACTS = 6
 export const MAX_KNOWN_LINKS = 40
+export const MAX_ANSWER_CHARS = 200
 export const MAX_CODE_LINES = 40
 export const MAX_CODE_CHARS = 2000
 
@@ -18,6 +19,9 @@ const DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2
 const HEADING = /^#{1,4} \S.{0,78}$/
 const LANG = /^[a-z0-9+#-]{0,20}$/i
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+// The fields of the brief that hold the answers of the person.
+const ANSWERS = ['reader', 'goal', 'scope'] as const
 
 export type BriefResult = { isValid: true; brief: Brief } | { isValid: false; reason: string }
 
@@ -52,6 +56,15 @@ export const parseBrief = (input: unknown): BriefResult => {
     const read = readLinks(input.links, MAX_KNOWN_LINKS).filter(one => isUrl(one.url))
     if (read.length !== input.links.length) return bad('`brief.links` must hold `text` (1 to 6 words) and an `https` `url`.')
     links = read
+  }
+  const answers: Pick<Brief, (typeof ANSWERS)[number]> = {}
+  for (const name of ANSWERS) {
+    const value = input[name]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_ANSWER_CHARS || /[\r\n]/.test(value)) {
+      return bad(`\`brief.${name}\` must be one line of 1 to ${MAX_ANSWER_CHARS} characters.`)
+    }
+    answers[name] = value.trim()
   }
   if (input.topics.length === 0) return bad('`brief.topics` is empty.')
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`)
@@ -112,7 +125,7 @@ export const parseBrief = (input: unknown): BriefResult => {
     topics.push(found)
   }
   if (template !== undefined && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b))
-  const brief: Brief = { topics }
+  const brief: Brief = { topics, ...answers }
   if (template !== undefined) brief.template = template
   if (links !== undefined && links.length > 0) brief.links = links
   return { isValid: true, brief }

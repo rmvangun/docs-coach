@@ -3,7 +3,8 @@ name: write
 description: Opens the Docs Coach editor on a Markdown file that the person writes themselves. Use it when the person runs /write, or asks to write a doc, a README, or a section with the coach.
 ---
 
-The person writes the text. You research and brief the coach. Do not write
+The person writes the text. You ask about the reader, research, and brief
+the coach. Do not write
 or edit the draft.
 
 The coach offers four things, each as a ghost that the person sees first
@@ -20,9 +21,25 @@ the person answers a question, the coach moves to the next open topic.
 1. Find the file. Use the path that the person gave. When they gave none,
    ask for one. The file MUST be in a working folder of this session. The
    `write_open` tool refuses any other path.
-2. Read the repository for what the document has to tell the reader. Read
+2. Ask the person about the document before you read the repository. Ask
+   in the chat, in one message, in plain words:
+   - Who reads the document, and what do they know already?
+   - What does the reader do after they read it?
+   - What does the document leave out?
+   - Does the document follow an example in the repository?
+
+   Do not ask a question that the request already answers. Do not answer
+   a question for the person.
+3. Read the repository for what the document has to tell that reader. Read
    only the files that the document is about.
-3. Make a brief. Each topic is one thing that the reader needs, with:
+4. Show the outline in the chat: the title of each topic on one line, in
+   order, each marked required or suggested. A topic is required when the
+   reader cannot do their next step without it. Leave out each topic that
+   the person put out of scope. Ask the person to remove, add, or reorder
+   topics. Change the outline until the person agrees. Do not make the
+   brief before that.
+5. Make a brief from the outline. Each topic is one thing that the reader
+   needs, with:
    - `title` and `source`: the repository file that holds the facts.
    - `level`: `required` for what the reader cannot do without, `suggested`
      for the rest.
@@ -39,26 +56,32 @@ the person answers a question, the coach moves to the next open topic.
    - `code`: a block that you copy word for word from the source file, with
      its `lang`. The tool refuses code that is not in the file.
    - `ask`: the question to put to the person, in plain words.
+   Add the answers of the person at the top level of the brief, each as
+   one line of 200 characters or fewer: `reader` (who reads the document
+   and what they know), `goal` (what the reader does next), and `scope`
+   (what the document leaves out). The coach judges each topic for that
+   reader. Leave out a field that the person gave no answer for.
    Add `links` at the top level of the brief when the document is likely
    to name pages that have a URL: a list of `{text, url}`, where `text` is
    1 to 6 words and `url` is an `https` URL. The coach shows a ghost link
    when the person writes those words, after it checks that the URL
    answers with a 2xx status.
-4. When the document follows an example in the repository, such as a
+6. When the document follows an example in the repository, such as a
    blueprint doc, set `template.source` in the brief to the path of that
    example. The tool reads its `##` to `####` headers. Each topic
    `heading` MUST be one of them, and the topics follow their order. When
    the person names no example and the repository has no obvious one, do
    not set a template.
-5. Call the `write_open` tool of the `docs-coach` server with `path` and
+7. Call the `write_open` tool of the `docs-coach` server with `path` and
    `brief`.
-6. When the file already has body text, the editor starts rework mode on
-   its own. Write the brief as for a new draft. Give each topic `facts`
+8. When the file already has body text, the editor starts rework mode on
+   its own. Ask the questions, show the outline, and write the brief as
+   for a new draft. Give each topic `facts`
    that the existing text can match, because the coach marks a topic
    covered only when the text holds its facts. The coach reads the text
    against the topics and shows which section covers which topic. Do not
    edit the text.
-7. Open the URL that the tool returns in the Browser pane at once. Do not
+9. Open the URL that the tool returns in the Browser pane at once. Do not
    ask first.
-8. Tell the person in one line that the editor is open. Do not read the
+10. Tell the person in one line that the editor is open. Do not read the
    draft, and do not edit the file. The person saves from the editor.

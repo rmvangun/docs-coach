@@ -126,12 +126,14 @@ var MAX_TEMPLATE_HEADINGS = 40;
 var MAX_TOPICS = 12;
 var MAX_FACTS = 6;
 var MAX_KNOWN_LINKS = 40;
+var MAX_ANSWER_CHARS = 200;
 var MAX_CODE_LINES = 40;
 var MAX_CODE_CHARS = 2e3;
 var DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|sankey-beta|xychart-beta|block-beta|architecture-beta)\b/;
 var HEADING = /^#{1,4} \S.{0,78}$/;
 var LANG = /^[a-z0-9+#-]{0,20}$/i;
 var ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var ANSWERS = ["reader", "goal", "scope"];
 var bad = (reason) => ({ isValid: false, reason });
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -151,6 +153,15 @@ var parseBrief = (input) => {
     const read = readLinks(input.links, MAX_KNOWN_LINKS).filter((one) => isUrl(one.url));
     if (read.length !== input.links.length) return bad("`brief.links` must hold `text` (1 to 6 words) and an `https` `url`.");
     links = read;
+  }
+  const answers = {};
+  for (const name of ANSWERS) {
+    const value = input[name];
+    if (value === void 0) continue;
+    if (typeof value !== "string" || value.trim() === "" || value.length > MAX_ANSWER_CHARS || /[\r\n]/.test(value)) {
+      return bad(`\`brief.${name}\` must be one line of 1 to ${MAX_ANSWER_CHARS} characters.`);
+    }
+    answers[name] = value.trim();
   }
   if (input.topics.length === 0) return bad("`brief.topics` is empty.");
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`);
@@ -211,7 +222,7 @@ var parseBrief = (input) => {
     topics.push(found);
   }
   if (template !== void 0 && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b));
-  const brief = { topics };
+  const brief = { topics, ...answers };
   if (template !== void 0) brief.template = template;
   if (links !== void 0 && links.length > 0) brief.links = links;
   return { isValid: true, brief };

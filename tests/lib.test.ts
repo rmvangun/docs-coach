@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
-import { parseReview } from '../lib/coach'
+import { coverPrompt, parseReview, reworkPrompt } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
 import { Tracker, isBreakChange } from '../lib/tracker'
 import { startDraft } from '../lib/draft'
@@ -53,6 +53,33 @@ const parsed = () => {
 describe('brief', () => {
   test('gives each topic an id from its title', async () => {
     expect(parsed().topics.map(one => one.id)).toEqual(['install', 'keys', 'limits'])
+  })
+
+  test('keeps the answers of the person about the reader', async () => {
+    const result = parseBrief({ ...BRIEF, reader: ' A new operator. ', goal: 'They install the plugin.', scope: 'No release steps.' })
+    expect(result.isValid && result.brief).toMatchObject({
+      reader: 'A new operator.',
+      goal: 'They install the plugin.',
+      scope: 'No release steps.',
+    })
+    expect(parsed().reader).toBe(undefined)
+  })
+
+  test('refuses an answer that is empty, long, or more than one line', async () => {
+    const one = (reader: unknown) => parseBrief({ ...BRIEF, reader }).isValid
+    expect(one('')).toBe(false)
+    expect(one('a'.repeat(201))).toBe(false)
+    expect(one('one\ntwo')).toBe(false)
+    expect(one(3)).toBe(false)
+  })
+
+  test('puts the reader in the prompts of the coach only when the brief has one', async () => {
+    const result = parseBrief({ ...BRIEF, reader: 'A new operator.', scope: 'No release steps.' })
+    if (!result.isValid) throw new Error(result.reason)
+    const cover = coverPrompt(result.brief, 'text')
+    expect(cover.startsWith('Reader: A new operator.\nOut of scope: No release steps.\n\nTopics:')).toBe(true)
+    expect(reworkPrompt(result.brief, ['install'], 'text').includes('Reader: A new operator.')).toBe(true)
+    expect(coverPrompt(parsed(), 'text').startsWith('Topics:')).toBe(true)
   })
 
   test('refuses a brief with no topics', async () => {

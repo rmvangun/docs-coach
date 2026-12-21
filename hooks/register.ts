@@ -56,8 +56,9 @@ export const register: Register = on => {
       name: 'write_open',
       description: [
         'Open the Docs Coach editor on a Markdown file that a person writes themselves.',
-        'Call it after you read the repository and built the brief: the topics that the doc',
-        'has to cover. Each topic has a title, a source file of the repository, and a level',
+        'Call it after the person agreed to the outline and you built the brief: the topics that',
+        'the doc has to cover, with the answers of the person about the reader (`reader`, `goal`,',
+        '`scope`). Each topic has a title, a source file of the repository, and a level',
         '("required" or "suggested"). It may have short facts from the source, a section',
         'header (`heading`), a block of code that is a verbatim part of the source file',
         '(`code`), a Mermaid diagram (`mermaid`), and a question (`ask`). The brief may name a',
@@ -73,6 +74,9 @@ export const register: Register = on => {
           brief: {
             type: 'object',
             properties: {
+              reader: { type: 'string', description: 'Who reads the doc and what they know, in the words of the person. One line.' },
+              goal: { type: 'string', description: 'What the reader does after they read the doc. One line.' },
+              scope: { type: 'string', description: 'What the doc leaves out. One line.' },
               template: {
                 type: 'object',
                 description: 'The example doc that the new doc follows. The `heading` of each topic is a section header of it.',
@@ -228,7 +232,7 @@ const openDoc = async (
     if (templateText.length > SOURCE_MAX) return { error: `The template ${source} is too long.` }
     const found = readTemplate(source, templateText)
     if (found.headings.length === 0) return { error: `The template ${source} has no section headers.` }
-    brief = parseBrief({ topics: brief.brief.topics, template: found })
+    brief = parseBrief({ ...brief.brief, template: found })
     if (!brief.isValid) return { error: `The brief is not valid: ${brief.reason}` }
   }
   for (const topic of brief.brief.topics) {

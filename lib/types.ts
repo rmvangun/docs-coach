@@ -36,7 +36,17 @@ export type Template = { source: string; headings: string[]; diagrams: string[] 
 // link when the person writes the name.
 export type KnownLink = { text: string; url: string }
 
-export type Brief = { topics: Topic[]; template?: Template; links?: KnownLink[] }
+// `reader`, `goal`, and `scope` are the answers that the person gave before
+// the research: who reads the doc and what they know, what the reader does
+// next, and what the doc leaves out. Each is one line.
+export type Brief = {
+  topics: Topic[]
+  template?: Template
+  links?: KnownLink[]
+  reader?: string
+  goal?: string
+  scope?: string
+}
 
 // How much of a topic the draft holds.
 export type CoverState = 'open' | 'partly' | 'covered' | 'check'

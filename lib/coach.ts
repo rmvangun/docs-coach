@@ -23,6 +23,25 @@ const briefText = (brief: Brief): string =>
     })
     .join('\n')
 
+// The answers of the person about the doc, or '' when the brief has none.
+const readerText = (brief: Brief): string =>
+  [
+    brief.reader === undefined ? '' : `Reader: ${brief.reader}`,
+    brief.goal === undefined ? '' : `What the reader does next: ${brief.goal}`,
+    brief.scope === undefined ? '' : `Out of scope: ${brief.scope}`,
+  ]
+    .filter(line => line !== '')
+    .join('\n')
+
+// Joins the parts of a prompt and drops an empty part.
+const parts = (items: string[]): string => items.filter(one => one !== '').join('\n\n')
+
+const READER_RULE = [
+  'When the prompt has a "Reader:" line, judge for that reader: a topic is "covered" when the',
+  'text tells that reader what they need for their next step. Never ask for a detail that the',
+  '"Out of scope:" line names.',
+]
+
 const clip = (text: string): string => (text.length > TEXT_MAX ? text.slice(-TEXT_MAX) : text)
 
 export const COVER_SYSTEM = [
@@ -45,6 +64,8 @@ export const COVER_SYSTEM = [
   '160 characters that name the detail to check. Never write a sentence that the person could',
   'copy into the draft.',
   '',
+  ...READER_RULE,
+  '',
   `The line "${SCAFFOLD_MARK}" marks a block that the person did not write. It tells the`,
   'reader no fact. Do not say that the draft lacks a block; say what the person still has to',
   'write in their own words.',
@@ -54,7 +75,7 @@ export const COVER_SYSTEM = [
 ].join('\n')
 
 export const coverPrompt = (brief: Brief, text: string): string =>
-  [`Topics:\n${briefText(brief)}`, `Draft text (the person's own words):\n<<<\n${clip(text)}\n>>>`].join('\n\n')
+  parts([readerText(brief), `Topics:\n${briefText(brief)}`, `Draft text (the person's own words):\n<<<\n${clip(text)}\n>>>`])
 
 export const REVIEW_SYSTEM = [
   'You read one paragraph of a draft that a person writes. You leave at most two short notes',
@@ -85,6 +106,8 @@ export const REVIEW_SYSTEM = [
   `is correct. Give ${LINK_MAX} links or fewer, none in a name already linked, and [] when`,
   'there is nothing to link.',
   '',
+  'When the prompt has a "Reader:" line, judge an unclear word or a vague term for that reader.',
+  '',
   'When the prompt says "Notes: none", give "notes": [].',
 ].join('\n')
 
@@ -103,8 +126,9 @@ export type ReviewInput = {
 }
 
 export const reviewPrompt = (input: ReviewInput): string =>
-  [
+  parts([
     `File: ${input.path}`,
+    readerText(input.brief),
     `Topics and facts of the repository:\n${briefText(input.brief)}`,
     `Files of the repository:\n${list(input.files)}`,
     `URLs that the research found:\n${list(input.known.map(one => `${one.text}: ${one.url}`))}`,
@@ -112,7 +136,7 @@ export const reviewPrompt = (input: ReviewInput): string =>
     input.wantNotes ? 'Notes: up to two' : 'Notes: none',
     `Text before the paragraph:\n<<<\n${input.before.slice(-2000)}\n>>>`,
     `Paragraph:\n<<<\n${input.paragraph}\n>>>`,
-  ].join('\n\n')
+  ])
 
 export type Review = { notes: RawNote[]; links: RawLink[] }
 
@@ -163,12 +187,15 @@ export const REWORK_SYSTEM = [
   'doc does not tell yet. Name only a fact that the doc lacks. Never write a sentence that the',
   'person could copy into the doc.',
   '',
+  ...READER_RULE,
+  '',
   'Judge only the text that you get. Write no text for the person. Give one entry for each',
   'topic of the list.',
 ].join('\n')
 
 export const reworkPrompt = (brief: Brief, ids: string[], text: string): string =>
-  [
+  parts([
+    readerText(brief),
     `Topics:\n${briefText({ ...brief, topics: brief.topics.filter(topic => ids.includes(topic.id)) })}`,
     `Doc text (the person's own words):\n<<<\n${text}\n>>>`,
-  ].join('\n\n')
+  ])

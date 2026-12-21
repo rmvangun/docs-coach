@@ -346,6 +346,14 @@ var trackBlocks = (blocks, brief, known) => {
   return tracked;
 };
 
+// lib/answers.ts
+var UNKNOWN_KIND = "The request kind is not known.";
+var OLD_HOOKS = "The plugin in the Claude session is older than the editor. Run /reload-plugins in that session, then try again.";
+var failureText = (error) => {
+  if (typeof error !== "string" || error === "") return "The check failed.";
+  return error === UNKNOWN_KIND ? OLD_HOOKS : error;
+};
+
 // lib/words.ts
 var WORD_MAX = 64;
 var WORD = new RegExp("^\\p{L}[\\p{L}\\p{M}]*(?:['\u2019-][\\p{L}\\p{M}]+)*$", "u");
@@ -494,7 +502,7 @@ var ask = async (request, timeoutMs) => {
       try {
         const answer = JSON.parse(fs2.readFileSync(reply2, "utf8"));
         fs2.rmSync(reply2, { force: true });
-        return answer;
+        return answer.ok ? answer : { ...answer, error: failureText(answer.error) };
       } catch {
       }
     }

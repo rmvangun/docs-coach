@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { parseBrief } from '../../lib/brief'
 import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
 import { blockText, insertedBlocks, trackBlocks, type Staleness } from '../../lib/fresh'
+import { failureText } from '../../lib/answers'
 import { isValidWord } from '../../lib/words'
 import { startDraft, type Draft } from '../../lib/draft'
 import { TRIED_MAX, headingsOf } from '../../lib/links'
@@ -77,7 +78,7 @@ const ask = async (request: Request, timeoutMs: number): Promise<Answer> => {
       try {
         const answer = JSON.parse(fs.readFileSync(reply, 'utf8')) as Answer
         fs.rmSync(reply, { force: true })
-        return answer
+        return answer.ok ? answer : { ...answer, error: failureText(answer.error) }
       } catch {
         // The file is not complete yet. Read it again.
       }

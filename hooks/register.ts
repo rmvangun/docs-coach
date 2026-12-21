@@ -33,7 +33,8 @@ import {
   type ReworkReply,
 } from '../lib/rework'
 import { proseOf, wordsOf } from '../lib/text'
-import { WORDS_FILE, WORDS_MAX, addWord, isValidWord, parseWords } from '../lib/words'
+import { UNKNOWN_KIND } from '../lib/answers'
+import { WORDS_FILE, addWordToFile, isValidWord, parseWords } from '../lib/words'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
 import type { Repo } from '../lib/claims'
 
@@ -346,7 +347,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
   if (request.kind === 'review') return review($, request)
   if (request.kind === 'links') return links($, request)
   if (request.kind === 'fresh') return fresh($, request)
-  throw new Error('The request kind is not known.')
+  throw new Error(UNKNOWN_KIND)
 }
 
 // The key is the hash of the brief and the hash of the doc text.
@@ -407,11 +408,12 @@ const word = async ($: Dollar, request: Extract<Request, { kind: 'word' }>): Pro
   if ('error' in doc) throw new Error(doc.error)
   const place = await wordFileFor($, doc.real)
   if ('error' in place) throw new Error(place.error)
-  const text: string = (await $.fs.exists(place.file)) ? await $.fs.read(place.file) : ''
-  const next = addWord(text, request.word)
-  if (next === undefined && parseWords(text).length >= WORDS_MAX) throw new Error(`The word list is full (${WORDS_MAX} words).`)
-  if (next !== undefined) await $.fs.write(place.file, next)
-  return { id: request.id, ok: true, kind: 'word', words: parseWords(next ?? text) }
+  const words = await addWordToFile(
+    { exists: path => $.fs.exists(path), read: path => $.fs.read(path), write: (path, text) => $.fs.write(path, text) },
+    place.file,
+    request.word,
+  )
+  return { id: request.id, ok: true, kind: 'word', words }
 }
 
 const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>): Promise<Answer> => {

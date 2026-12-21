@@ -6,7 +6,8 @@ import { EditorState } from '@codemirror/state'
 import aff from '../node_modules/dictionary-en/index.aff'
 import dic from '../node_modules/dictionary-en/index.dic'
 import { markdownLanguage } from '../src/editor/languages'
-import { briefWords, diagnosticsFor, knownOf, findMisspellings, caretSpan, lazyChecker, makeChecker } from '../src/editor/spelling'
+import { addWordOrReport, briefWords, diagnosticsFor, knownOf, findMisspellings, caretSpan, lazyChecker, makeChecker } from '../src/editor/spelling'
+import { failureText } from '../lib/answers'
 import type { Brief } from '../lib/types'
 
 const checker = makeChecker(aff, dic)
@@ -145,5 +146,45 @@ describe('the word list', () => {
   test('no action shows when the page gives no handler', () => {
     const [diagnostic] = diagnosticsFor(make('Thisis cool'), checker)
     assert.ok(!(diagnostic?.actions ?? []).some(one => one.name === 'Add to word list'))
+  })
+})
+
+describe('the "Add to word list" action', () => {
+  test('gives the new list when the add works', async () => {
+    const reported: string[] = []
+    const result = await addWordOrReport('Proxmox', async word => [word], text => reported.push(text))
+    assert.deepEqual(result, ['Proxmox'])
+    assert.deepEqual(reported, [])
+  })
+
+  test('shows the reason of a failure and keeps the text of the server', async () => {
+    const reported: string[] = []
+    const result = await addWordOrReport(
+      'Proxmox',
+      async () => {
+        throw new Error('The word list is full (5000 words).')
+      },
+      text => reported.push(text),
+    )
+    assert.equal(result, undefined)
+    assert.deepEqual(reported, ['"Proxmox" was not added to the word list. The word list is full (5000 words).'])
+  })
+
+  test('shows the advice of an old plugin in the session', async () => {
+    const reported: string[] = []
+    await addWordOrReport(
+      'Proxmox',
+      async () => {
+        throw new Error(failureText('The request kind is not known.'))
+      },
+      text => reported.push(text),
+    )
+    assert.match(reported[0] ?? '', /\/reload-plugins/)
+  })
+
+  test('the mark of the word goes at once, in plain text and in a link', () => {
+    const doc = 'Proxmox runs it. See [Proxmox](https://www.proxmox.com) and proxmox again.'
+    assert.deepEqual(words(doc), ['Proxmox', 'Proxmox', 'proxmox'])
+    assert.deepEqual(words(doc, { known: knownOf({ topics: [] }, ['Proxmox']) }), [])
   })
 })

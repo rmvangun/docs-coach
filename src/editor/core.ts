@@ -31,7 +31,7 @@ import {
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 
 import { ghostDom, themeField } from './preview'
-import { LINK_MAX, linkEdits, type Edit } from '../../lib/links'
+import { LINK_SHOWN_MAX, linkEdits, type Edit } from '../../lib/links'
 import { addNote, dismissNote, isEdited, mapPos, stepNotes, type Delta } from '../../lib/notes'
 import { classifyEdit, type Offered } from '../../lib/rules'
 import { paragraphAt } from '../../lib/text'
@@ -383,7 +383,7 @@ export const linksField = StateField.define<LinkSuggestion[]>({
       if (effect.is(addLinkEffect)) {
         const one = effect.value
         const isTaken = next.some(other => other.id === one.id || (other.from < one.to && other.to > one.from))
-        if (!isTaken) next = [...next, one].slice(-LINK_MAX)
+        if (!isTaken) next = [...next, one].slice(-LINK_SHOWN_MAX)
       }
       if (effect.is(dismissLinkEffect)) next = next.filter(one => one.id !== effect.value)
     }

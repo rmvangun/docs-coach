@@ -3,8 +3,9 @@ import { describe, expect, test } from 'claude-code/testing'
 import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
 import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
+import { Tracker, isBreakChange } from '../lib/tracker'
 import { startDraft } from '../lib/draft'
-import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, readLinks } from '../lib/links'
+import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, pickLinks, placeLinks, readLinks, LINK_SHOWN_MAX } from '../lib/links'
 import { leadInFor } from '../lib/leadin'
 import { NoteGate, addNote, dismissNote, makeNote, noteProblem, rephraseProblem, stepNotes } from '../lib/notes'
 import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
@@ -1044,5 +1045,99 @@ describe('rework', () => {
     expect(cache.get('a')).toBeUndefined()
     expect(cache.get('b')?.hash).toBe('2')
     expect(cache.get('c')?.hash).toBe('3')
+  })
+})
+
+describe('links over a whole draft', () => {
+  const NAMES = ['Home Assistant', 'Jellyfin', 'Immich', 'Frigate', 'Windsor', 'Plex', 'Sonarr']
+  const known = NAMES.map(text => ({ text, url: `https://example.com/${text.replace(' ', '-')}` }))
+  const draft = [
+    '# Home',
+    '',
+    'Windsor runs Home Assistant and Jellyfin at home.',
+    '',
+    '- Immich keeps the photos.',
+    '- Frigate watches the cameras.',
+    '',
+    'Plex and Sonarr stay on a second box. Windsor again.',
+  ].join('\n')
+  const yes = async () => true
+
+  test('finds names in paragraphs and list items of a saved draft, with no model', async () => {
+    const found = await pickLinks(draft, known, [], [], LINK_SHOWN_MAX, yes)
+    expect(found.map(one => one.text).sort()).toEqual([...NAMES].sort())
+  })
+
+  test('gives more names than a review gives', async () => {
+    expect((await pickLinks(draft, known, [], [], LINK_SHOWN_MAX, yes)).length > 5).toBe(true)
+    expect((await pickLinks(draft, known, [], [], 5, yes)).length).toBe(5)
+  })
+
+  test('skips a name in a heading, in code, in a link, or already linked or tried', async () => {
+    const text = '# Plex\n\nUse `Jellyfin` and [Immich](https://x.test) here. Frigate and Windsor too.'
+    const found = await pickLinks(text, known, [], ['Windsor'], LINK_SHOWN_MAX, yes)
+    expect(found.map(one => one.text)).toEqual(['Frigate'])
+  })
+
+  test('skips a URL that does not answer, and a check that throws', async () => {
+    const found = await pickLinks(draft, known, [], [], LINK_SHOWN_MAX, async url => {
+      if (url.endsWith('Plex')) throw new Error('down')
+      return !url.endsWith('Immich')
+    })
+    expect(found.map(one => one.text)).not.toContain('Plex')
+    expect(found.map(one => one.text)).not.toContain('Immich')
+    expect(found.length).toBe(NAMES.length - 2)
+  })
+
+  test('a failed model reply still gives the known links', async () => {
+    // A failed reply parses to no links: the known links are the whole result.
+    const found = await pickLinks('We use Plex.', known, parseReview('not json').links, [], 5, yes)
+    expect(found).toEqual([known[5]])
+  })
+
+  test('a new link of a reopened brief is found on text that was already there', async () => {
+    const before = await pickLinks(draft, known.slice(0, 2), [], [], LINK_SHOWN_MAX, yes)
+    const tried = before.map(one => one.text)
+    const after = await pickLinks(draft, known, [], tried, LINK_SHOWN_MAX, yes)
+    expect(after.map(one => one.text).sort()).toEqual(NAMES.filter(one => !tried.includes(one)).sort())
+  })
+
+  test('a name waits while the caret is in its paragraph, and goes at the first mention', () => {
+    const at = draft.indexOf('Windsor')
+    const first = placeLinks(draft, [known[4] ?? { text: 'Windsor', url: 'https://example.com/Windsor' }], at + 2, [])
+    expect(first.placed).toEqual([])
+    expect(first.waiting.length).toBe(1)
+    const away = placeLinks(draft, first.waiting, draft.length, [])
+    expect(away.placed.map(one => one.from)).toEqual([at])
+    expect(away.waiting).toEqual([])
+  })
+
+  test('a name with a ghost already is not placed twice', () => {
+    const from = draft.indexOf('Immich')
+    const done = placeLinks(draft, [{ text: 'Immich', url: 'https://example.com/Immich' }], draft.length, [{ from, to: from + 6 }])
+    expect(done).toEqual({ placed: [], waiting: [] })
+  })
+})
+
+describe('tracker: leaving a list', () => {
+  test('a line break, or the removal of an empty marker, is not an edit', () => {
+    expect(isBreakChange('', '\n')).toBe(true)
+    expect(isBreakChange('* ', '')).toBe(true)
+    expect(isBreakChange(' ', '\n')).toBe(true)
+    expect(isBreakChange('', '\n* ')).toBe(true)
+    expect(isBreakChange('', '\n  1. ')).toBe(true)
+    expect(isBreakChange('', '\n* word')).toBe(false)
+    expect(isBreakChange('  1. ', '')).toBe(true)
+    expect(isBreakChange('', 'a')).toBe(false)
+    expect(isBreakChange('word', '')).toBe(false)
+    expect(isBreakChange('- item', '\n')).toBe(false)
+  })
+
+  test('the list stays the paragraph to read after the marker goes', () => {
+    const list = '* Jellyfin streams the media of the house.'
+    const tracker = new Tracker()
+    tracker.edited(list.length)
+    const doc = `${list}\n\n`
+    expect(tracker.leave(doc, doc.length)?.paragraph).toBe(list)
   })
 })

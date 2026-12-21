@@ -77,6 +77,7 @@ var proseOf = (text) => {
 // lib/links.ts
 var LINK_WORDS = 6;
 var LINK_MAX = 5;
+var TRIED_MAX = 200;
 var isUrl = (url) => /^https?:\/\/[^\s()<>]+$/.test(url);
 var isLocalPath = (path3) => /^[\w.@-][\w./@-]*$/.test(path3) && !path3.split("/").includes("..") && !path3.includes("//");
 var isAnchor = (url) => /^#[a-z0-9][a-z0-9-]*$/.test(url);
@@ -534,7 +535,9 @@ var openDoc = (request) => {
     isFreshing: false,
     staleSent: "",
     isRework: false,
-    rework: void 0
+    rework: void 0,
+    isScanning: false,
+    isRescan: false
   };
   if (old !== void 0 && old.draft.baseHash !== draft.baseHash) doc.lastChecked = "";
   doc.isRework = isRework(fileText ?? "");
@@ -605,7 +608,7 @@ var checkCoverage = async (doc) => {
 };
 var linkedNames = (doc) => {
   const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map((one) => one[1] ?? "");
-  return [.../* @__PURE__ */ new Set([...names, ...doc.draft.tried])].slice(-60);
+  return [.../* @__PURE__ */ new Set([...names, ...doc.draft.tried])].slice(-TRIED_MAX);
 };
 var review = async (doc, body) => {
   const now = Date.now();
@@ -629,7 +632,7 @@ var review = async (doc, body) => {
         WAIT_MODEL_MS
       );
       if (answer.ok && answer.kind === "review") {
-        doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-60);
+        doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-TRIED_MAX);
         persist(doc);
         send(doc, "review", { paragraph: body.paragraph, notes: answer.notes, links: answer.links });
       } else {
@@ -642,6 +645,37 @@ var review = async (doc, body) => {
     }
   })();
   return true;
+};
+var scanLinks = async (doc) => {
+  if (doc.isScanning) {
+    doc.isRescan = true;
+    return;
+  }
+  doc.isScanning = true;
+  try {
+    const answer = await ask(
+      {
+        id: newId("lnk"),
+        kind: "links",
+        abs: doc.abs,
+        brief: doc.brief,
+        text: doc.draft.text,
+        linked: linkedNames(doc),
+        headings: headingsOf(doc.draft.text)
+      },
+      WAIT_MODEL_MS
+    );
+    if (answer.ok && answer.kind === "links") send(doc, "links", { links: answer.links });
+    else send(doc, "problem", { what: "links", error: answer.ok ? "The answer is not valid." : answer.error });
+  } catch (error) {
+    send(doc, "problem", { what: "links", error: errorText(error) });
+  } finally {
+    doc.isScanning = false;
+    if (doc.isRescan) {
+      doc.isRescan = false;
+      void scanLinks(doc);
+    }
+  }
 };
 var scheduleFresh = (doc) => {
   doc.staleSent = "";
@@ -845,6 +879,16 @@ var handle = async (req, res) => {
     }
     const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible });
     return json(res, 200, { ok: true, isAccepted });
+  }
+  if (url.pathname === "/api/links") {
+    void scanLinks(doc);
+    return json(res, 200, { ok: true });
+  }
+  if (url.pathname === "/api/tried") {
+    if (!Array.isArray(body.names) || !body.names.every(isString)) return deny(400, "names are required.");
+    doc.draft.tried = [.../* @__PURE__ */ new Set([...doc.draft.tried, ...body.names])].slice(-TRIED_MAX);
+    persist(doc);
+    return json(res, 200, { ok: true });
   }
   if (url.pathname === "/api/save") {
     if (!isString(body.text)) return deny(400, "text is required.");

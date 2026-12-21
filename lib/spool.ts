@@ -41,6 +41,16 @@ export type Request =
       // inserted: the claim check skips it.
       checkClaims: boolean
     }
+  // The known links of the brief over the whole draft, without the model.
+  | {
+      id: string
+      kind: 'links'
+      abs: string
+      brief: Brief
+      text: string
+      linked: string[]
+      headings: { text: string; slug: string }[]
+    }
   | { id: string; kind: 'fresh'; abs: string; blocks: Tracked[] }
   | { id: string; kind: 'save'; abs: string; text: string }
 
@@ -49,6 +59,7 @@ export type Answer =
   | { id: string; ok: true; kind: 'coverage'; topics: unknown[] }
   | { id: string; ok: true; kind: 'rework'; rework: unknown }
   | { id: string; ok: true; kind: 'review'; notes: RawNote[]; links: RawLink[] }
+  | { id: string; ok: true; kind: 'links'; links: RawLink[] }
   | { id: string; ok: true; kind: 'fresh'; stale: Staleness[] }
   | { id: string; ok: true; kind: 'save' }
 

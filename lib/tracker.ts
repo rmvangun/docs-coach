@@ -9,6 +9,16 @@ import { paragraphAt } from './text'
 // The fewest characters that a paragraph needs before the coach reads it.
 export const REVIEW_MIN = 40
 
+const EMPTY_MARKUP = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])?[ \t]*(?:\[[ xX]\][ \t]*)?$/
+
+// True when a change only breaks a line, with the empty list or quote
+// marker that the break continues, or removes that empty marker. The
+// paragraph that the person was in stays the one to read. `deleted` and
+// `inserted` are the texts of one change.
+export const isBreakChange = (deleted: string, inserted: string): boolean =>
+  EMPTY_MARKUP.test(deleted) &&
+  (inserted === '' ? deleted !== '' : inserted.includes('\n') && inserted.split('\n').every(line => EMPTY_MARKUP.test(line)))
+
 export type Reviewed = { paragraph: string; start: number }
 
 export class Tracker {

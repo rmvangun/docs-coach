@@ -3,6 +3,7 @@
 // Each side writes a request file in `spool/<session id>/` and reads the
 // answer file of the other.
 
+import type { Staleness, Tracked } from './fresh'
 import type { Brief } from './types'
 import type { RawLink } from './links'
 import type { RawNote } from './notes'
@@ -35,13 +36,18 @@ export type Request =
       headings: { text: string; slug: string }[]
       // False when the board of notes is full: the coach then reads for links only.
       wantNotes: boolean
+      // False for a paragraph that holds only a block that the plugin
+      // inserted: the claim check skips it.
+      checkClaims: boolean
     }
+  | { id: string; kind: 'fresh'; abs: string; blocks: Tracked[] }
   | { id: string; kind: 'save'; abs: string; text: string }
 
 export type Answer =
   | { id: string; ok: false; error: string }
   | { id: string; ok: true; kind: 'coverage'; topics: unknown[] }
   | { id: string; ok: true; kind: 'review'; notes: RawNote[]; links: RawLink[] }
+  | { id: string; ok: true; kind: 'fresh'; stale: Staleness[] }
   | { id: string; ok: true; kind: 'save' }
 
 export const spoolDir = (root: string, session: string): string => `${root}/spool/${session}`

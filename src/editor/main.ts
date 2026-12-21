@@ -13,6 +13,7 @@ import { preview, setTheme } from './preview'
 import { grammar } from './grammar'
 import { spelling } from './spelling'
 import { applyReview, type ReviewReply } from './review'
+import { applyStale, staleField, type StaleReply } from './stale'
 import {
   accept,
   acceptGhost,
@@ -29,6 +30,8 @@ import {
   modelField,
   notesField,
   rephraseId,
+  refreshSpec,
+  refreshId,
   rephraseSpec,
   scaffoldsField,
   selectGhost,
@@ -97,6 +100,8 @@ let view: EditorView
 
 const tracker = new Tracker()
 let pendingReview: { reply: ReviewReply } | undefined
+let pendingStale: StaleReply | undefined
+const notedStale = new Set<string>()
 
 const setMessage = (text: string): void => {
   message = text
@@ -258,6 +263,17 @@ const renderNotes = (): void => {
         }, 'btn small'),
       )
     }
+    if (note.refresh !== undefined) {
+      card.append(el('p', 'meta', 'The block as its source file has it now shows under it.'))
+      const spec = refreshSpec(note)
+      if (spec !== undefined) card.append(button('Use new block', () => view.dispatch(spec), 'btn small'))
+      card.append(
+        button('Show', () => {
+          view.dispatch({ effects: selectGhost.of(refreshId(note.id)), selection: { anchor: note.to }, scrollIntoView: true })
+          view.focus()
+        }, 'btn small'),
+      )
+    }
     card.append(
       button('Dismiss', () => view.dispatch({ effects: dismissNoteEffect.of(note.id) }), 'btn small'),
     )
@@ -340,6 +356,7 @@ const requestReview = (paragraph: string, tries: number): void => {
 }
 
 const tryReply = (): void => {
+  if (pendingStale !== undefined && applyStale(view, pendingStale, notedStale)) pendingStale = undefined
   if (pendingReview === undefined) return
   const done = applyReview(view, pendingReview.reply, `n${Date.now().toString(36)}`)
   if (done) pendingReview = undefined
@@ -370,6 +387,7 @@ const start = async (): Promise<void> => {
         ghostDecorations,
         leadInDecorations,
         notesField,
+        staleField,
         linksField,
         askDecorations,
         editRules(refuse),
@@ -473,6 +491,10 @@ const connect = (): void => {
       problem = ''
       renderStatus()
     }, 8000)
+  })
+  source.addEventListener('stale', event => {
+    pendingStale = JSON.parse((event as MessageEvent<string>).data) as StaleReply
+    tryReply()
   })
   source.addEventListener('review', event => {
     pendingReview = { reply: JSON.parse((event as MessageEvent<string>).data) as ReviewReply }

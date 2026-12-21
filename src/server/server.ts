@@ -14,7 +14,7 @@ import { parseBrief } from '../../lib/brief'
 import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
 import { blockText, insertedBlocks, trackBlocks, type Staleness } from '../../lib/fresh'
 import { startDraft, type Draft } from '../../lib/draft'
-import { headingsOf } from '../../lib/links'
+import { TRIED_MAX, headingsOf } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
@@ -256,7 +256,7 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
 
 const linkedNames = (doc: Doc): string[] => {
   const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map(one => one[1] ?? '')
-  return [...new Set([...names, ...doc.draft.tried])].slice(-60)
+  return [...new Set([...names, ...doc.draft.tried])].slice(-TRIED_MAX)
 }
 
 type ReviewBody = { paragraph: string; before: string; visible: number }
@@ -283,7 +283,7 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
         WAIT_MODEL_MS,
       )
       if (answer.ok && answer.kind === 'review') {
-        doc.draft.tried = [...doc.draft.tried, ...answer.links.map(one => one.text)].slice(-60)
+        doc.draft.tried = [...doc.draft.tried, ...answer.links.map(one => one.text)].slice(-TRIED_MAX)
         persist(doc)
         send(doc, 'review', { paragraph: body.paragraph, notes: answer.notes, links: answer.links })
       } else {
@@ -585,7 +585,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (url.pathname === '/api/tried') {
     if (!Array.isArray(body.names) || !body.names.every(isString)) return deny(400, 'names are required.')
-    doc.draft.tried = [...new Set([...doc.draft.tried, ...body.names])].slice(-60)
+    doc.draft.tried = [...new Set([...doc.draft.tried, ...body.names])].slice(-TRIED_MAX)
     persist(doc)
     return json(res, 200, { ok: true })
   }

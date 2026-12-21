@@ -77,6 +77,7 @@ var proseOf = (text) => {
 // lib/links.ts
 var LINK_WORDS = 6;
 var LINK_MAX = 5;
+var TRIED_MAX = 200;
 var isUrl = (url) => /^https?:\/\/[^\s()<>]+$/.test(url);
 var isLocalPath = (path3) => /^[\w.@-][\w./@-]*$/.test(path3) && !path3.split("/").includes("..") && !path3.includes("//");
 var isAnchor = (url) => /^#[a-z0-9][a-z0-9-]*$/.test(url);
@@ -607,7 +608,7 @@ var checkCoverage = async (doc) => {
 };
 var linkedNames = (doc) => {
   const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map((one) => one[1] ?? "");
-  return [.../* @__PURE__ */ new Set([...names, ...doc.draft.tried])].slice(-60);
+  return [.../* @__PURE__ */ new Set([...names, ...doc.draft.tried])].slice(-TRIED_MAX);
 };
 var review = async (doc, body) => {
   const now = Date.now();
@@ -631,7 +632,7 @@ var review = async (doc, body) => {
         WAIT_MODEL_MS
       );
       if (answer.ok && answer.kind === "review") {
-        doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-60);
+        doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-TRIED_MAX);
         persist(doc);
         send(doc, "review", { paragraph: body.paragraph, notes: answer.notes, links: answer.links });
       } else {
@@ -885,7 +886,7 @@ var handle = async (req, res) => {
   }
   if (url.pathname === "/api/tried") {
     if (!Array.isArray(body.names) || !body.names.every(isString)) return deny(400, "names are required.");
-    doc.draft.tried = [.../* @__PURE__ */ new Set([...doc.draft.tried, ...body.names])].slice(-60);
+    doc.draft.tried = [.../* @__PURE__ */ new Set([...doc.draft.tried, ...body.names])].slice(-TRIED_MAX);
     persist(doc);
     return json(res, 200, { ok: true });
   }

@@ -11,6 +11,10 @@ export const LINK_MAX = 5
 // `LINK_MAX`; the pass over a whole draft may add more.
 export const LINK_SHOWN_MAX = 40
 
+// The most names that the draft remembers as offered. It is well above the
+// number of ghosts that one pass shows, so a skipped link is not offered again.
+export const TRIED_MAX = 200
+
 export const isUrl = (url: string): boolean => /^https?:\/\/[^\s()<>]+$/.test(url)
 
 // A path from the doc's folder, with no parent step and no scheme.

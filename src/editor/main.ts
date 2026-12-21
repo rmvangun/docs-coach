@@ -12,6 +12,7 @@ import { codeColors, markdownLanguage } from './languages'
 import { preview, setTheme } from './preview'
 import { grammar } from './grammar'
 import { setAddWord, spelling } from './spelling'
+import { tabAction, tips } from './tips'
 import { applyKnownLinks, applyReview, type ReviewReply } from './review'
 import { applyStale, staleField, type StaleReply } from './stale'
 import {
@@ -128,14 +129,6 @@ const notedStale = new Set<string>()
 const setMessage = (text: string): void => {
   message = text
   renderStatus()
-}
-
-// Presses the first suggestion of the lint tooltip that is open, if any.
-const acceptTooltip = (): boolean => {
-  const button = document.querySelector<HTMLButtonElement>('.cm-tooltip-lint .cm-diagnosticAction')
-  if (button === null) return false
-  button.click()
-  return true
 }
 
 const modelOf = (): Model => view.state.field(modelField)
@@ -273,64 +266,8 @@ const renderCoverage = (): void => {
   )
 }
 
-const renderNotes = (): void => {
-  const box = byId('notes')
-  box.replaceChildren()
-  const notes = view.state.field(notesField)
-  if (notes.length === 0) return
-  box.append(el('h2', 'cap', 'Notes'))
-  for (const note of notes) {
-    const card = el('div', 'note')
-    card.append(el('p', undefined, note.text))
-    card.append(el('p', 'meta', `About: ${note.quote}`))
-    if (note.rephrase !== undefined) {
-      card.append(el('p', 'meta', 'A rephrase of this sentence shows under it.'))
-      const spec = rephraseSpec(note)
-      if (spec !== undefined) card.append(button('Use rephrase', () => view.dispatch(spec), 'btn small'))
-      card.append(
-        button('Show', () => {
-          view.dispatch({ effects: selectGhost.of(rephraseId(note.id)), selection: { anchor: note.to }, scrollIntoView: true })
-          view.focus()
-        }, 'btn small'),
-      )
-    }
-    if (note.refresh !== undefined) {
-      card.append(el('p', 'meta', 'The block as its source file has it now shows under it.'))
-      const spec = refreshSpec(note)
-      if (spec !== undefined) card.append(button('Use new block', () => view.dispatch(spec), 'btn small'))
-      card.append(
-        button('Show', () => {
-          view.dispatch({ effects: selectGhost.of(refreshId(note.id)), selection: { anchor: note.to }, scrollIntoView: true })
-          view.focus()
-        }, 'btn small'),
-      )
-    }
-    card.append(
-      button('Dismiss', () => view.dispatch({ effects: dismissNoteEffect.of(note.id) }), 'btn small'),
-    )
-    box.append(card)
-  }
-}
-
-const renderLinks = (): void => {
-  const box = byId('links')
-  box.replaceChildren()
-  const links = view.state.field(linksField)
-  if (links.length === 0) return
-  box.append(el('h2', 'cap', 'Links'))
-  for (const link of links) {
-    const card = el('div', 'note')
-    card.append(el('p', undefined, `Link "${view.state.sliceDoc(link.from, link.to)}" to ${link.url}`))
-    card.append(button('Add link', () => view.dispatch(linkSpec(link)), 'btn small'))
-    card.append(button('Dismiss', () => view.dispatch({ effects: dismissLinkEffect.of(link.id) }), 'btn small'))
-    box.append(card)
-  }
-}
-
 const renderAll = (): void => {
   renderCoverage()
-  renderNotes()
-  renderLinks()
   renderStatus()
 }
 
@@ -441,11 +378,12 @@ const start = async (): Promise<void> => {
         syntaxHighlighting(codeColors),
         preview,
         spelling,
+        tips,
         grammar,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([
-          { key: 'Tab', run: target => acceptTooltip() || accept(target) },
+          { key: 'Tab', run: target => tabAction(target) || accept(target) },
           {
             key: 'Escape',
             run: target =>

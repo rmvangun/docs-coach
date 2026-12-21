@@ -13,8 +13,8 @@
 // - The notes sit in the margin of the sentence they are about. An edit of
 //   that sentence removes the note. A note about a long sentence may come
 //   with a rephrase, which shows as a ghost block under the sentence.
-// - A link suggestion shows as the brackets and the URL around the
-//   person's own words. It adds markup and no words.
+// - A link suggestion is an underline on the person's own words. Its tooltip
+//   shows the URL. It adds markup and no words.
 // - When the person starts a new paragraph, the open question shows on the
 //   blank line. It is a display only and is never part of the text.
 
@@ -394,7 +394,7 @@ export const linksField = StateField.define<LinkSuggestion[]>({
   provide: field =>
     EditorView.decorations.from(field, list =>
       Decoration.set(
-        list.map(one => Decoration.mark({ class: 'cm-link-ghost', attributes: { 'data-url': one.url, 'data-link': one.id } }).range(one.from, one.to)),
+        list.map(one => Decoration.mark({ class: 'cm-link-mark cm-look-suggest', attributes: { 'data-url': one.url, 'data-link': one.id } }).range(one.from, one.to)),
         true,
       ),
     ),
@@ -474,7 +474,8 @@ export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
     const range = paragraphAt(doc, note.from)
     if (head >= range.start && head <= range.end) return rephraseSpec(note)
   }
-  const link = state.field(linksField).find(one => head >= one.from && head <= one.to)
+  const { from: selFrom, to: selTo } = state.selection.main
+  const link = state.field(linksField).find(one => (head >= one.from && head <= one.to) || (selFrom !== selTo && selFrom < one.to && selTo > one.from))
   if (link !== undefined) return linkSpec(link)
   const lead = leadInOf(state)
   if (lead !== undefined && isCaretNear(lead, head)) return leadInSpec(state)
@@ -593,6 +594,14 @@ const deltasOf = (tr: Transaction): Delta[] => {
   return deltas
 }
 
+// The purpose of a mark sets its color and line. An error to fix is red and
+// wavy. A fact to check is amber and wavy. A recommendation that the accept
+// key applies is blue and dashed. A note about the writing is violet and dotted.
+export type Look = 'error' | 'check' | 'suggest' | 'note'
+
+export const lookOfNote = (note: Note): Look =>
+  note.refresh !== undefined || note.kind === 'claim' ? 'check' : note.rephrase !== undefined ? 'suggest' : 'note'
+
 export const notesField = StateField.define<Note[]>({
   create: () => [],
   update(notes, tr) {
@@ -608,7 +617,7 @@ export const notesField = StateField.define<Note[]>({
       Decoration.set(
         notes
           .filter(note => note.qTo > note.qFrom)
-          .map(note => Decoration.mark({ class: 'cm-note-quote', attributes: { 'data-note': note.id } }).range(note.qFrom, note.qTo)),
+          .map(note => Decoration.mark({ class: `cm-note-quote cm-look-${lookOfNote(note)}`, attributes: { 'data-note': note.id } }).range(note.qFrom, note.qTo)),
         true,
       ),
     ),

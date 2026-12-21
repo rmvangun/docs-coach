@@ -77,6 +77,7 @@ export type Note = {
   // from its opening fence to its closing fence. `from` to `to` is the
   // block as the draft holds it.
   refresh?: string
+  kind?: NoteKind
 }
 
 export type Link = { text: string; url: string }

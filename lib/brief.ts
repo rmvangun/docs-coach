@@ -9,6 +9,7 @@ import type { Brief, Code, Level, Template, Topic } from './types'
 export const MAX_TOPICS = 12
 export const MAX_FACTS = 6
 export const MAX_KNOWN_LINKS = 40
+export const MAX_ANSWER_CHARS = 200
 export const MAX_CODE_LINES = 40
 export const MAX_CODE_CHARS = 2000
 
@@ -18,6 +19,9 @@ const DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2
 const HEADING = /^#{1,4} \S.{0,78}$/
 const LANG = /^[a-z0-9+#-]{0,20}$/i
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+// The fields of the brief that hold the answers of the person.
+const ANSWERS = ['kind', 'reader', 'goal', 'scope', 'voice'] as const
 
 export type BriefResult = { isValid: true; brief: Brief } | { isValid: false; reason: string }
 
@@ -53,6 +57,15 @@ export const parseBrief = (input: unknown): BriefResult => {
     if (read.length !== input.links.length) return bad('`brief.links` must hold `text` (1 to 6 words) and an `https` `url`.')
     links = read
   }
+  const answers: Pick<Brief, (typeof ANSWERS)[number]> = {}
+  for (const name of ANSWERS) {
+    const value = input[name]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_ANSWER_CHARS || /[\r\n]/.test(value)) {
+      return bad(`\`brief.${name}\` must be one line of 1 to ${MAX_ANSWER_CHARS} characters.`)
+    }
+    answers[name] = value.trim()
+  }
   if (input.topics.length === 0) return bad('`brief.topics` is empty.')
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`)
   const topics: Topic[] = []
@@ -63,8 +76,11 @@ export const parseBrief = (input: unknown): BriefResult => {
     if (typeof title !== 'string' || title.trim() === '' || title.length > 80) {
       return bad(`${at}: \`title\` must be 1 to 80 characters.`)
     }
-    if (typeof source !== 'string' || source.trim() === '' || source.length > 300) {
+    if (source !== undefined && (typeof source !== 'string' || source.trim() === '' || source.length > 300)) {
       return bad(`${at}: \`source\` must be a file path.`)
+    }
+    if (source === undefined && (code !== undefined || mermaid !== undefined)) {
+      return bad(`${at}: a topic with \`code\` or \`mermaid\` must have a \`source\`.`)
     }
     if (level !== 'required' && level !== 'suggested') {
       return bad(`${at}: \`level\` must be "required" or "suggested".`)
@@ -72,7 +88,8 @@ export const parseBrief = (input: unknown): BriefResult => {
     const id = typeof raw.id === 'string' ? raw.id : slug(title)
     if (!ID.test(id)) return bad(`${at}: \`id\` must be lower case letters, digits, and "-".`)
     if (topics.some(one => one.id === id)) return bad(`${at}: the id "${id}" is not unique.`)
-    const found: Topic = { id, title: title.trim(), source: source.trim(), level: level as Level, facts: [] }
+    const found: Topic = { id, title: title.trim(), level: level as Level, facts: [] }
+    if (source !== undefined) found.source = source.trim()
     if (facts !== undefined) {
       if (!Array.isArray(facts) || facts.length > MAX_FACTS || !facts.every(f => typeof f === 'string' && f.length <= 200)) {
         return bad(`${at}: \`facts\` must be at most ${MAX_FACTS} strings of 200 characters.`)
@@ -112,7 +129,7 @@ export const parseBrief = (input: unknown): BriefResult => {
     topics.push(found)
   }
   if (template !== undefined && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b))
-  const brief: Brief = { topics }
+  const brief: Brief = { topics, ...answers }
   if (template !== undefined) brief.template = template
   if (links !== undefined && links.length > 0) brief.links = links
   return { isValid: true, brief }

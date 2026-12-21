@@ -233,7 +233,7 @@ const renderCoverage = (): void => {
     const head = el('div', 'topic-head')
     head.append(el('span', 'topic-title', topic.title), el('span', 'topic-state', label(status)))
     row.append(head)
-    row.append(el('div', 'meta', `${topic.level === 'required' ? 'Required' : 'Suggested'} · ${topic.source}`))
+    row.append(el('div', 'meta', `${topic.level === 'required' ? 'Required' : 'Suggested'} · ${topic.source ?? 'your facts'}`))
     const found = model.rework?.topics.find(one => one.id === topic.id)
     if (found !== undefined && found.state !== 'missing' && !status.skipped) {
       const where = found.heading === '' ? 'the text before the first heading' : `"${found.heading}"`

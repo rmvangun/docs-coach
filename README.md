@@ -22,13 +22,20 @@ Run `/docs-coach:write <path>` with the path of a Markdown file in a
 working folder of the session. The file may not exist yet. A file that
 already has text starts rework mode.
 
-1. Claude reads the repository and makes a list of topics that the
-   document has to cover. Each topic names the repository file that holds
-   its facts, and is required or suggested.
-2. Claude opens the editor in the Browser pane. The editor is a Markdown
+1. Claude asks you in the chat what kind of text it is, who reads it,
+   what the reader does next, what it leaves out, how it sounds, and
+   whether it follows an example.
+2. Claude reads the repository and shows a plan in the chat: the topics
+   that the text has to cover, each required or suggested, with the facts
+   of each topic and the file that each fact came from, the voice in one
+   line, and the questions that the repository does not answer. You
+   strike wrong facts, answer the questions, and remove, add, or reorder
+   topics until the plan is right. A topic can hold only facts that you
+   gave, so the text can be a blog post as well as a doc.
+3. Claude opens the editor in the Browser pane. The editor is a Markdown
    editor on the left (60% of the width). The coach column is on the right
    (40%).
-3. You write. The coach column shows the open question and the list of
+4. You write. The coach column shows the open question and the list of
    topics with their state. Notes, links, and flags show as marks in the
    text.
 

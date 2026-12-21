@@ -36,6 +36,7 @@ import { proseOf, wordsOf } from '../lib/text'
 import { UNKNOWN_KIND } from '../lib/answers'
 import { WORDS_FILE, addWordToFile, isValidWord, parseWords } from '../lib/words'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
+import type { Brief } from '../lib/types'
 import type { Repo } from '../lib/claims'
 
 type Dollar = EngineInterface
@@ -56,9 +57,11 @@ export const register: Register = on => {
       name: 'write_open',
       description: [
         'Open the Docs Coach editor on a Markdown file that a person writes themselves.',
-        'Call it after you read the repository and built the brief: the topics that the doc',
-        'has to cover. Each topic has a title, a source file of the repository, and a level',
-        '("required" or "suggested"). It may have short facts from the source, a section',
+        'The file can be any technical text: a doc, a README, a blog post. Call it after the',
+        'person agreed to the outline and you built the brief: the topics that the text has to',
+        'cover, with the answers of the person (`kind`, `reader`, `goal`, `scope`, `voice`).',
+        'Each topic has a title and a level ("required" or "suggested"). It has a source file of',
+        'the repository, or no source when the person gave its facts. It may have short facts, a section',
         'header (`heading`), a block of code that is a verbatim part of the source file',
         '(`code`), a Mermaid diagram (`mermaid`), and a question (`ask`). The brief may name a',
         '`template`: a file of the repository, an example doc that the new doc follows. The topics',
@@ -73,6 +76,11 @@ export const register: Register = on => {
           brief: {
             type: 'object',
             properties: {
+              kind: { type: 'string', description: 'The kind of text, such as "how-to", "reference", or "blog post". One line.' },
+              voice: { type: 'string', description: 'How the text sounds, as the person agreed. One line.' },
+              reader: { type: 'string', description: 'Who reads the doc and what they know, in the words of the person. One line.' },
+              goal: { type: 'string', description: 'What the reader does after they read the doc. One line.' },
+              scope: { type: 'string', description: 'What the doc leaves out. One line.' },
               template: {
                 type: 'object',
                 description: 'The example doc that the new doc follows. The `heading` of each topic is a section header of it.',
@@ -99,7 +107,10 @@ export const register: Register = on => {
                   properties: {
                     id: { type: 'string', description: 'Optional. Lower case words joined with "-".' },
                     title: { type: 'string' },
-                    source: { type: 'string', description: 'The repository file that holds the facts.' },
+                    source: {
+                      type: 'string',
+                      description: 'The repository file that holds the facts. Leave it out when the person gave the facts.',
+                    },
                     level: { type: 'string', enum: ['required', 'suggested'] },
                     facts: { type: 'array', items: { type: 'string' } },
                     heading: { type: 'string', description: 'A section header such as "## Install".' },
@@ -114,7 +125,7 @@ export const register: Register = on => {
                     },
                     ask: { type: 'string', description: 'The question for the person.' },
                   },
-                  required: ['title', 'source', 'level'],
+                  required: ['title', 'level'],
                 },
               },
             },
@@ -204,6 +215,10 @@ const inside = async ($: Dollar, path: string): Promise<Inside> => {
   return { abs, real }
 }
 
+// The repository files that the topics of the brief name.
+const sourcesOf = (brief: Brief): string[] =>
+  brief.topics.map(one => one.source).filter((one): one is string => one !== undefined)
+
 const openDoc = async (
   $: Dollar,
   path: unknown,
@@ -228,10 +243,11 @@ const openDoc = async (
     if (templateText.length > SOURCE_MAX) return { error: `The template ${source} is too long.` }
     const found = readTemplate(source, templateText)
     if (found.headings.length === 0) return { error: `The template ${source} has no section headers.` }
-    brief = parseBrief({ topics: brief.brief.topics, template: found })
+    brief = parseBrief({ ...brief.brief, template: found })
     if (!brief.isValid) return { error: `The brief is not valid: ${brief.reason}` }
   }
   for (const topic of brief.brief.topics) {
+    if (topic.source === undefined) continue
     const source = await inside($, resolvePath(cwd, topic.source, userHome))
     if ('error' in source) return { error: `Topic "${topic.title}": the source ${topic.source} is not in a working folder.` }
     if (!(await $.fs.exists(source.real))) return { error: `Topic "${topic.title}": the source ${topic.source} does not exist.` }
@@ -438,7 +454,7 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
   const linked = request.linked.filter((one): one is string => typeof one === 'string').slice(0, 40)
   const known = [...(brief.brief.links ?? [])]
   const claimNotes = request.checkClaims === true && request.wantNotes === true ? await claimNotesFor($, request.paragraph, folder) : []
-  const own = [...known, ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]
+  const own = [...known, ...pathLinks(files, sourcesOf(brief.brief)), ...headingLinks(headings)]
   const reachable = (url: string) => isReachable($, folder, url, headings)
   const model: string = await $.session.model()
   // A failed or empty model reply still gives the known links and the
@@ -498,7 +514,7 @@ const links = async ($: Dollar, request: Extract<Request, { kind: 'links' }>): P
     (one): one is { text: string; slug: string } => typeof one?.text === 'string' && typeof one?.slug === 'string',
   )
   const linked = request.linked.filter((one): one is string => typeof one === 'string')
-  const own = [...(brief.brief.links ?? []), ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]
+  const own = [...(brief.brief.links ?? []), ...pathLinks(files, sourcesOf(brief.brief)), ...headingLinks(headings)]
   const found = await pickLinks(request.text, own, [], linked, LINK_SHOWN_MAX, url => isReachable($, folder, url, headings))
   return { id: request.id, ok: true, kind: 'links', links: found }
 }

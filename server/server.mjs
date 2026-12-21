@@ -11,16 +11,52 @@ import { fileURLToPath } from "node:url";
 // lib/text.ts
 var wordsOf = (text) => text.split(/\s+/).filter(Boolean);
 var SCAFFOLD_MARK = "[inserted block]";
-var withoutScaffolds = (text, scaffolds) => {
-  let result = text;
+var cutScaffolds = (text, scaffolds) => {
+  let own = text;
+  const cuts = [];
   for (const scaffold of scaffolds) {
     if (scaffold.trim() === "") continue;
-    const at = result.indexOf(scaffold);
-    if (at >= 0) result = `${result.slice(0, at)}
+    const at = own.indexOf(scaffold);
+    if (at < 0) continue;
+    own = `${own.slice(0, at)}
 ${SCAFFOLD_MARK}
-${result.slice(at + scaffold.length)}`;
+${own.slice(at + scaffold.length)}`;
+    cuts.push({ at, removed: scaffold.length });
   }
-  return result;
+  return { own, cuts };
+};
+var withoutScaffolds = (text, scaffolds) => cutScaffolds(text, scaffolds).own;
+var scaffoldLineMap = (text, scaffolds) => {
+  const { own, cuts } = cutScaffolds(text, scaffolds);
+  const markLength = SCAFFOLD_MARK.length + 2;
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  const lineAt = (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (starts[mid] <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return low + 1;
+  };
+  const toText = (offset) => {
+    let at = offset;
+    for (const cut of [...cuts].reverse()) {
+      if (at >= cut.at + markLength) at += cut.removed - markLength;
+      else if (at >= cut.at) at = cut.at;
+    }
+    return at;
+  };
+  const map = [];
+  let start = 0;
+  for (let end = own.indexOf("\n"); ; end = own.indexOf("\n", start)) {
+    map.push(lineAt(toText(start)));
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return map;
 };
 var proseOf = (text) => {
   let fence;
@@ -314,6 +350,14 @@ var REWORK_MIN_WORDS = 15;
 var wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
 var isRework = (text) => wordCount(proseOf(text)) >= REWORK_MIN_WORDS;
 var STATES = ["covered", "partly", "missing"];
+var mapReworkLines = (rework, map) => {
+  const line = (n) => n >= 1 ? map[n - 1] ?? n : n;
+  return {
+    ...rework,
+    topics: rework.topics.map((one) => ({ ...one, from: line(one.from), to: line(one.to) })),
+    sections: rework.sections.map((one) => ({ ...one, from: line(one.from), to: line(one.to) }))
+  };
+};
 var statusesFromRework = (statuses, rework) => statuses.map((status) => {
   const topic = rework.topics.find((one) => one.id === status.id);
   if (topic === void 0) return status;
@@ -498,7 +542,7 @@ var checkCoverage = async (doc) => {
     const answer = await ask({ id: newId("cov"), kind, brief: doc.brief, text: own }, WAIT_MODEL_MS);
     if (answer.ok && answer.kind === "rework" && isReworkShape(answer.rework, doc.brief)) {
       doc.lastChecked = text;
-      doc.rework = answer.rework;
+      doc.rework = mapReworkLines(answer.rework, scaffoldLineMap(text, doc.draft.scaffolds ?? []));
       doc.draft.statuses = markHeadings(statusesFromRework(doc.draft.statuses, answer.rework), doc.brief, doc.draft.text);
       persist(doc);
       send(doc, "rework", { rework: doc.rework, statuses: doc.draft.statuses });

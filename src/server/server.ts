@@ -17,8 +17,8 @@ import { headingsOf } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
-import { isRework, isReworkShape, statusesFromRework, type Rework } from '../../lib/rework'
-import { proseOf, withoutScaffolds } from '../../lib/text'
+import { isRework, isReworkShape, mapReworkLines, statusesFromRework, type Rework } from '../../lib/rework'
+import { proseOf, scaffoldLineMap, withoutScaffolds } from '../../lib/text'
 import type { Brief, TopicStatus } from '../../lib/types'
 import { readDraft, writeDraft } from './store'
 
@@ -202,7 +202,8 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
     const answer = await ask({ id: newId('cov'), kind, brief: doc.brief, text: own }, WAIT_MODEL_MS)
     if (answer.ok && answer.kind === 'rework' && isReworkShape(answer.rework, doc.brief)) {
       doc.lastChecked = text
-      doc.rework = answer.rework
+      // The result counts the lines of `own`. The editor shows `text`.
+      doc.rework = mapReworkLines(answer.rework, scaffoldLineMap(text, doc.draft.scaffolds ?? []))
       doc.draft.statuses = markHeadings(statusesFromRework(doc.draft.statuses, answer.rework), doc.brief, doc.draft.text)
       persist(doc)
       send(doc, 'rework', { rework: doc.rework, statuses: doc.draft.statuses })

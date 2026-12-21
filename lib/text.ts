@@ -96,17 +96,64 @@ export const longestSharedRun = (a: string, b: string): number => {
 // reads.
 export const SCAFFOLD_MARK = '[inserted block]'
 
+type ScaffoldCut = { at: number; removed: number }
+
+// Takes the blocks that the accept key inserted out of `text`. Each block
+// that is still whole in the text gives way to the mark. A block that the
+// person typed, or changed after the insert, stays. `cuts` lists each cut
+// in order, with its place in the text as it was before that cut.
+const cutScaffolds = (text: string, scaffolds: string[]): { own: string; cuts: ScaffoldCut[] } => {
+  let own = text
+  const cuts: ScaffoldCut[] = []
+  for (const scaffold of scaffolds) {
+    if (scaffold.trim() === '') continue
+    const at = own.indexOf(scaffold)
+    if (at < 0) continue
+    own = `${own.slice(0, at)}\n${SCAFFOLD_MARK}\n${own.slice(at + scaffold.length)}`
+    cuts.push({ at, removed: scaffold.length })
+  }
+  return { own, cuts }
+}
+
 // Gives `text` without the blocks that the accept key inserted. Each block
 // that is still whole in the text gives way to the mark. A block that the
 // person typed, or changed after the insert, stays.
-export const withoutScaffolds = (text: string, scaffolds: string[]): string => {
-  let result = text
-  for (const scaffold of scaffolds) {
-    if (scaffold.trim() === '') continue
-    const at = result.indexOf(scaffold)
-    if (at >= 0) result = `${result.slice(0, at)}\n${SCAFFOLD_MARK}\n${result.slice(at + scaffold.length)}`
+export const withoutScaffolds = (text: string, scaffolds: string[]): string => cutScaffolds(text, scaffolds).own
+
+// Gives, for each line of `withoutScaffolds(text, scaffolds)`, the number of
+// the same line in `text`. Index 0 is line 1. A line of the mark gives the
+// line where its block starts.
+export const scaffoldLineMap = (text: string, scaffolds: string[]): number[] => {
+  const { own, cuts } = cutScaffolds(text, scaffolds)
+  const markLength = SCAFFOLD_MARK.length + 2
+  const starts = [0]
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1)
+  const lineAt = (offset: number): number => {
+    let low = 0
+    let high = starts.length - 1
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (starts[mid]! <= offset) low = mid
+      else high = mid - 1
+    }
+    return low + 1
   }
-  return result
+  const toText = (offset: number): number => {
+    let at = offset
+    for (const cut of [...cuts].reverse()) {
+      if (at >= cut.at + markLength) at += cut.removed - markLength
+      else if (at >= cut.at) at = cut.at
+    }
+    return at
+  }
+  const map: number[] = []
+  let start = 0
+  for (let end = own.indexOf('\n'); ; end = own.indexOf('\n', start)) {
+    map.push(lineAt(toText(start)))
+    if (end < 0) break
+    start = end + 1
+  }
+  return map
 }
 
 // Gives `text` without heading lines. Each removed line leaves a blank

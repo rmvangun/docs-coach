@@ -299,6 +299,17 @@ export const mergeReworkReplies = (replies: ReworkReply[]): ReworkReply[] => {
   return [...best.values()]
 }
 
+// Gives `rework` with its line numbers read through `map`. `map[n - 1]` is
+// the line to show for line `n`. A line that `map` does not hold stays.
+export const mapReworkLines = (rework: Rework, map: number[]): Rework => {
+  const line = (n: number): number => (n >= 1 ? (map[n - 1] ?? n) : n)
+  return {
+    ...rework,
+    topics: rework.topics.map(one => ({ ...one, from: line(one.from), to: line(one.to) })),
+    sections: rework.sections.map(one => ({ ...one, from: line(one.from), to: line(one.to) })),
+  }
+}
+
 // Builds the result: the topics, and the sections with the ids of the
 // topics that each one covers.
 export const buildRework = (hash: string, text: string, topics: ReworkTopic[]): Rework => {

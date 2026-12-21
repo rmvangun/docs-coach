@@ -19,6 +19,7 @@ import {
   isReworkShape,
   isRework,
   labelsFor,
+  mapReworkLines,
   matchTopics,
   mergeReworkReplies,
   parseReworkReply,
@@ -26,7 +27,7 @@ import {
   statusesFromRework,
 } from '../lib/rework'
 import { readTemplate } from '../lib/template'
-import { longestSharedRun, paragraphAt, proseOf, sentenceAround, SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
+import { longestSharedRun, paragraphAt, proseOf, scaffoldLineMap, sentenceAround, SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
 
 const BRIEF = {
   topics: [
@@ -1003,6 +1004,34 @@ describe('rework', () => {
       ['a', 'covered'],
       ['b', 'partly'],
     ])
+  })
+
+  test('maps the lines of the doc without scaffolds to the lines of the doc', async () => {
+    const block = '\n```sh\nnpm ci\nnpm test\n```\n'
+    const text = `# Title\n\nFirst.${block}\n## Next\n\nLast.`
+    const own = withoutScaffolds(text, [block])
+    const map = scaffoldLineMap(text, [block])
+    expect(map.length).toBe(own.split('\n').length)
+    const lines = text.split('\n')
+    const ownLines = own.split('\n')
+    for (const [index, line] of ownLines.entries()) {
+      if (line === '## Next' || line === 'Last.' || line === '# Title') expect(lines[map[index]! - 1]).toBe(line)
+    }
+    expect(scaffoldLineMap('a\nb\nc', [])).toEqual([1, 2, 3])
+  })
+
+  test('shows the lines of a result as the editor counts them', async () => {
+    const rework = {
+      hash: 'h',
+      topics: [
+        { id: 'a', state: 'covered' as const, heading: 'One', from: 3, to: 5, detail: '' },
+        { id: 'b', state: 'missing' as const, heading: '', from: 0, to: 0, detail: '' },
+      ],
+      sections: [{ heading: 'One', level: 2, from: 3, to: 5, topics: ['a'] }],
+    }
+    const moved = mapReworkLines(rework, [1, 2, 6, 7, 8])
+    expect(moved.topics.map(one => [one.from, one.to])).toEqual([[6, 8], [0, 0]])
+    expect(moved.sections[0]).toMatchObject({ from: 6, to: 8 })
   })
 
   test('keeps the newest results and drops the oldest', async () => {

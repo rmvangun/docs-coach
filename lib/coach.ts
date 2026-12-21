@@ -9,8 +9,9 @@ import type { Brief, NoteKind } from './types'
 
 const TEXT_MAX = 12_000
 
-// A doc for rework is read from its start, and it may be longer than a draft.
-const REWORK_TEXT_MAX = 40_000
+// The most characters of a doc that one model call reads in rework. A longer
+// doc goes in parts, each of this size or less.
+export const REWORK_TEXT_MAX = 40_000
 
 const list = (items: string[]): string => (items.length === 0 ? '(none)' : items.map(one => `- ${one}`).join('\n'))
 
@@ -169,5 +170,5 @@ export const REWORK_SYSTEM = [
 export const reworkPrompt = (brief: Brief, ids: string[], text: string): string =>
   [
     `Topics:\n${briefText({ ...brief, topics: brief.topics.filter(topic => ids.includes(topic.id)) })}`,
-    `Doc text (the person's own words):\n<<<\n${text.length > REWORK_TEXT_MAX ? text.slice(0, REWORK_TEXT_MAX) : text}\n>>>`,
+    `Doc text (the person's own words):\n<<<\n${text}\n>>>`,
   ].join('\n\n')

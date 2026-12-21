@@ -15,10 +15,12 @@ import {
   ReworkCache,
   applyReworkReplies,
   buildRework,
+  chunksOf,
   isReworkShape,
   isRework,
   labelsFor,
   matchTopics,
+  mergeReworkReplies,
   parseReworkReply,
   sectionsOf,
   statusesFromRework,
@@ -982,6 +984,25 @@ describe('rework', () => {
     expect(isReworkShape({ ...result, topics: [{ ...result.topics[0], id: 'other' }] }, brief)).toBe(false)
     expect(isReworkShape({ ...result, sections: [{ heading: 1 }] }, brief)).toBe(false)
     expect(isReworkShape(null, brief)).toBe(false)
+  })
+
+  test('splits a long doc at line ends and loses no text', async () => {
+    const text = Array.from({ length: 50 }, (_, i) => `Line number ${i}.`).join('\n')
+    const parts = chunksOf(text, 100)
+    expect(parts.length).toBeGreaterThan(1)
+    expect(parts.every(one => one.length <= 100)).toBe(true)
+    expect(parts.join('').replace(/\n$/, '')).toBe(text)
+    expect(chunksOf('short', 100)).toEqual(['short\n'])
+    expect(chunksOf('x'.repeat(250), 100).map(one => one.length)).toEqual([100, 100, 51])
+  })
+
+  test('takes the best reply for a topic from the parts of a doc', async () => {
+    const reply = (id: string, state: 'covered' | 'partly' | 'missing') => ({ id, state, evidence: `quote of ${id}`, detail: '' })
+    const merged = mergeReworkReplies([reply('a', 'missing'), reply('a', 'covered'), reply('b', 'partly'), reply('b', 'missing')])
+    expect(merged.map(one => [one.id, one.state])).toEqual([
+      ['a', 'covered'],
+      ['b', 'partly'],
+    ])
   })
 
   test('keeps the newest results and drops the oldest', async () => {

@@ -265,6 +265,40 @@ export const applyReworkReplies = (match: Match, replies: ReworkReply[], text: s
   })
 }
 
+// Splits `text` at line ends into parts of `max` characters or fewer. A line
+// that is longer than `max` is cut at `max`.
+export const chunksOf = (text: string, max: number): string[] => {
+  const parts: string[] = []
+  let current = ''
+  for (const line of text.split('\n')) {
+    const piece = `${line}\n`
+    if (current.length + piece.length > max && current !== '') {
+      parts.push(current)
+      current = ''
+    }
+    let rest = piece
+    while (rest.length > max) {
+      parts.push(rest.slice(0, max))
+      rest = rest.slice(max)
+    }
+    current += rest
+  }
+  if (current !== '') parts.push(current)
+  return parts
+}
+
+// Joins the replies for the parts of one doc. For each topic the best state
+// wins: covered, then partly, then missing.
+export const mergeReworkReplies = (replies: ReworkReply[]): ReworkReply[] => {
+  const rank = { covered: 2, partly: 1, missing: 0 }
+  const best = new Map<string, ReworkReply>()
+  for (const reply of replies) {
+    const held = best.get(reply.id)
+    if (held === undefined || rank[reply.state] > rank[held.state]) best.set(reply.id, reply)
+  }
+  return [...best.values()]
+}
+
 // Builds the result: the topics, and the sections with the ids of the
 // topics that each one covers.
 export const buildRework = (hash: string, text: string, topics: ReworkTopic[]): Rework => {

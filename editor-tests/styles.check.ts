@@ -54,3 +54,14 @@ for (const [name, colors] of [['light', light], ['dark', dark]] as const) {
     })
   })
 }
+
+// CodeMirror measures the height of a line from its box, without the margin.
+// A vertical margin on a heading line shifts every line below it, so the
+// mouse maps to the wrong position and a tooltip closes under the pointer.
+describe('the lines of the editor', () => {
+  test('no heading line has a vertical margin', () => {
+    const rules = [...html.matchAll(/\.wc-h[1-6]\s*\{([^}]*)\}/g)]
+    assert.ok(rules.length > 0)
+    for (const rule of rules) assert.doesNotMatch(rule[1] as string, /margin(-top|-bottom)?\s*:/)
+  })
+})

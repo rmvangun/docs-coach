@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 
 import { history, isolateHistory, undo, redo } from '@codemirror/commands'
 import { setDiagnostics } from '@codemirror/lint'
-import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
+import { EditorState, StateEffect, Transaction, type TransactionSpec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
 import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown'
@@ -41,7 +41,7 @@ import {
   setModel,
   type Model,
 } from '../src/editor/core'
-import { tabAction, tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
+import { hovered, setHovered, tabAction, tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
 import { makeNote } from '../lib/notes'
 import type { Rework } from '../lib/rework'
 import { SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
@@ -225,7 +225,7 @@ describe('fix of a flagged word', () => {
   test('a suggestion of the flag replaces the word and one undo restores it', () => {
     const h = make(doc)
     flag(h)
-    apply(h, fixSpec(from, from + 4, 1, fixes[1]!))
+    apply(h, fixSpec(from, from + 4, fixes[1]!))
     assert.equal(h.state.doc.toString(), 'The writer wrote thus draft.\n')
     assert.equal(h.refused.length, 0)
     assert.ok(run(h, undo))
@@ -243,10 +243,10 @@ describe('fix of a flagged word', () => {
 
   test('a fix with no flag, or with words that the flag did not show, is refused', () => {
     const h = make(doc)
-    apply(h, fixSpec(from, from + 4, 0, fixes[0]!))
+    apply(h, fixSpec(from, from + 4, fixes[0]!))
     assert.equal(h.state.doc.toString(), doc)
     flag(h)
-    apply(h, fixSpec(from, from + 4, 0, { label: 'this', insert: 'this and more words' }))
+    apply(h, fixSpec(from, from + 4, { label: 'this', insert: 'this and more words' }))
     assert.equal(h.state.doc.toString(), doc)
     assert.equal(h.refused.length, 2)
   })
@@ -254,7 +254,7 @@ describe('fix of a flagged word', () => {
   test('a fix of the wrong range is refused', () => {
     const h = make(doc)
     flag(h)
-    apply(h, fixSpec(0, 3, 0, fixes[0]!))
+    apply(h, fixSpec(0, 3, fixes[0]!))
     assert.equal(h.state.doc.toString(), doc)
   })
 
@@ -774,6 +774,41 @@ describe('tooltips of the marks', () => {
     assert.equal(acceptSpec(h.state), undefined)
   })
 
+  test('Tab presses the action of the tooltip at the mouse when the caret is elsewhere', () => {
+    const h = withLink()
+    apply(h, { effects: StateEffect.appendConfig.of(hovered), selection: { anchor: 0 } })
+    assert.equal(tabAction(fake(h)), false)
+    apply(h, { effects: setHovered.of({ pos: from + 3, side: 1 }) })
+    const release = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), true)
+    release()
+    assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+  })
+
+  test('Tab does not add a link at the mouse before its tooltip is open', () => {
+    const h = withLink()
+    apply(h, { effects: [StateEffect.appendConfig.of(hovered)], selection: { anchor: 0 } })
+    apply(h, { effects: setHovered.of({ pos: from + 3, side: 1 }) })
+    assert.equal(tabAction(fake(h)), false)
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('with both tooltips possible, Tab follows the tooltip at the mouse', () => {
+    const h = withLink()
+    const other = doc.indexOf('drafts')
+    const made = makeNote('n2', { kind: 'vague', text: 'This is vague.', quote: 'stores drafts in memory' }, doc, doc.indexOf('The server'))
+    apply(h, { effects: [StateEffect.appendConfig.of(hovered), addNoteEffect.of(made as Exclude<typeof made, string>)], selection: { anchor: from + 4 } })
+    apply(h, { effects: setHovered.of({ pos: other, side: 1 }) })
+    const release = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), false)
+    release()
+    assert.equal(h.state.doc.toString(), doc)
+    apply(h, { effects: setHovered.of(null) })
+    const again = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), true)
+    again()
+  })
+
   test('a caret outside the words shows no tooltip and Tab has no target', () => {
     const h = withLink()
     apply(h, { selection: { anchor: 0 } })
@@ -841,6 +876,20 @@ describe('tooltips of the marks', () => {
     assert.deepEqual(items.map(one => one.title), ['Spelling', 'Link'])
     assert.equal(tabTarget(items)?.label, 'guides')
     tabTarget(items)?.run(fake(h))
+    assert.ok(h.state.doc.toString().includes('Read the guides before'))
+  })
+
+  test('a spelling flag and a grammar flag on the same word each apply their own fix', () => {
+    const h = make(doc)
+    const spell = [{ label: 'guides', insert: 'guides' }]
+    const grammar = [{ label: 'the', insert: 'the' }]
+    const flag = (fixes: typeof spell, markClass: string): FixDiagnostic => ({ from, to, severity: 'warning', message: 'A flag.', markClass, actions: fixActions(fixes), fixes })
+    apply(h, setDiagnostics(h.state, [flag(spell, 'cm-spell'), flag(grammar, 'cm-grammar')]))
+    apply(h, { selection: { anchor: from + 3 } })
+    const items = tipsAtCaret(h.state)
+    assert.deepEqual(items.map(one => one.title), ['Spelling', 'Grammar'])
+    items[0]?.actions[0]?.run(fake(h))
+    assert.deepEqual(h.refused, [])
     assert.ok(h.state.doc.toString().includes('Read the guides before'))
   })
 

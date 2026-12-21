@@ -151,21 +151,35 @@ const MAX_SUGGESTIONS = 3
 export type AddWord = (word: string) => Promise<string[]>
 
 let addWordHandler: AddWord | undefined
+let failureHandler: ((text: string) => void) | undefined
 
-export const setAddWord = (handler: AddWord | undefined): void => {
+// `report` shows a failure of the action to the person.
+export const setAddWord = (handler: AddWord | undefined, report?: (text: string) => void): void => {
   addWordHandler = handler
+  failureHandler = report
+}
+
+// Adds the word and gives the new list, or undefined after it shows the
+// reason of the failure.
+export const addWordOrReport = async (word: string, add: AddWord, report: ((text: string) => void) | undefined): Promise<string[] | undefined> => {
+  try {
+    return await add(word)
+  } catch (error) {
+    const reason = error instanceof Error && error.message !== '' ? error.message : 'The check failed.'
+    report?.(`"${word}" was not added to the word list. ${reason}`)
+    return undefined
+  }
 }
 
 const addWordAction = (word: string, add: AddWord): Action => ({
   name: 'Add to word list',
   apply: view => {
-    void add(word)
-      .then(words => {
-        const model = view.state.field(modelField)
-        view.dispatch({ effects: setModel.of({ ...model, words }) })
-        forceLinting(view)
-      })
-      .catch(() => undefined)
+    void addWordOrReport(word, add, text => failureHandler?.(text)).then(words => {
+      if (words === undefined) return
+      const model = view.state.field(modelField)
+      view.dispatch({ effects: setModel.of({ ...model, words }) })
+      forceLinting(view)
+    })
   },
 })
 

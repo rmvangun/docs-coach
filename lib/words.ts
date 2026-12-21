@@ -46,3 +46,24 @@ export const addWord = (text: string, word: string): string | undefined => {
   const lead = text === '' || text.endsWith('\n') ? text : `${text}\n`
   return `${lead}${one}\n`
 }
+
+// The part of `$.fs` that `addWordToFile` uses. `write` creates the folders
+// of the file as needed, as `$.fs.write` does.
+export type WordFiles = {
+  exists: (path: string) => Promise<boolean>
+  read: (path: string) => Promise<string>
+  write: (path: string, text: string) => Promise<void>
+}
+
+// Adds `word` to the word list file and gives the words of the list. A
+// missing file, and the folder of a missing file, are created. It writes
+// nothing when the word is in the list already. It throws when the word is
+// not valid or the list is full.
+export const addWordToFile = async (files: WordFiles, file: string, word: unknown): Promise<string[]> => {
+  if (!isValidWord(word)) throw new Error('The word is not valid.')
+  const text = (await files.exists(file)) ? await files.read(file) : ''
+  const next = addWord(text, word)
+  if (next === undefined && parseWords(text).length >= WORDS_MAX) throw new Error(`The word list is full (${WORDS_MAX} words).`)
+  if (next !== undefined) await files.write(file, next)
+  return parseWords(next ?? text)
+}

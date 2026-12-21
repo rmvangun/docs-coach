@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { checkClaim, claimPrompt, extractClaims, nodeMinOf, parseClaimReply, type Claim, type Repo } from '../lib/claims'
+import { checkClaim, claimPrompt, excerptsFor, extractClaims, nodeMinOf, parseClaimReply, type Claim, type Repo } from '../lib/claims'
 import { blockText, insertedBlocks, refreshOf, staleNoteText, staleOf, trackBlocks } from '../lib/fresh'
 import { noteProblem, NOTE_MAX } from '../lib/notes'
 import { gatherRepo, repoRootOf, type Files } from '../lib/repo'
@@ -35,6 +35,10 @@ describe('claims: extraction', () => {
   test('finds a path, a port, a version, and a variable', async () => {
     const found = extractClaims('Open `src/main.ts`. The editor listens on `localhost:8080`. It needs Node 16. Set `API_KEY`.')
     expect(found.map(one => one.kind).sort()).toEqual(['env', 'path', 'port', 'version'])
+  })
+
+  test('skips a path that leaves the repository', async () => {
+    expect(extractClaims('Open `docs/../../outside.md` and `../up/file.md`.')).toEqual([])
   })
 
   test('reads a fenced shell block and skips other fences', async () => {
@@ -169,6 +173,31 @@ describe('repository facts', () => {
     expect(repo.ports).toContain(4000)
     expect(repo.found).toContain('README.md')
     expect(repo.found).not.toContain('src/gone.ts')
+  })
+
+  test('does not test a path with a parent segment', async () => {
+    const claims: Claim[] = [{ kind: 'path', shown: 'docs/../../r/README.md', quote: 'x' }]
+    const repo = await gatherRepo(memory(tree), '/r', '/r/docs', claims)
+    expect(repo.found).toEqual([])
+  })
+
+  test('leaves a file with a credential name out of the text', async () => {
+    const files = {
+      ...tree,
+      '/r/config/secrets.yaml': 'port: 9999\n',
+      '/r/src/auth.ts': 'const port = 7777\n',
+    }
+    const repo = await gatherRepo(memory(files), '/r', '/r', extractClaims('It listens on `localhost:4000`.'))
+    expect(repo.ports).not.toContain(9999)
+    expect(repo.ports).toContain(7777)
+  })
+})
+
+describe('excerpts for the model', () => {
+  test('leave out a line that may hold a credential', () => {
+    const claim = extractClaims('Pass `--region` to it.')[0] as Claim
+    const lines = ['--region us-east-1', 'region_token = "abcdef"', 'const secretRegion = --region', 'x = AKIAABCDEFGHIJKLMNOP --region'].join('\n')
+    expect(excerptsFor(claim, lines)).toEqual(['--region us-east-1'])
   })
 })
 

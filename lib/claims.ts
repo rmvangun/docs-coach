@@ -123,6 +123,7 @@ const quoteOf = (text: string, paragraph: string): string | undefined => {
 const looksLikePath = (raw: string, isProse: boolean): string | undefined => {
   const text = raw.replace(/:\d+(-\d+)?$/, '').replace(/[.,;:)]+$/, '')
   if (text === '' || /[\s*<>${}~|&=?#@]|:\/\/|\.\.\.|^\/|\\/.test(text)) return undefined
+  if (text.split('/').includes('..')) return undefined
   const first = text.replace(/^\.\//, '').split('/')[0] ?? ''
   if (/^\.env/.test(text.replace(/^\.\//, '').split('/').pop() ?? '')) return undefined
   if (first === '' || GENERATED.has(first) || first.startsWith('..')) return undefined
@@ -375,6 +376,10 @@ export const CLAIM_SYSTEM = [
 
 const clipLine = (line: string): string => (line.length > 200 ? `${line.slice(0, 200)}...` : line.trim())
 
+// A line that may hold a credential. The excerpts that go to the model
+// never include one.
+const SECRET_LINE = /secret|token|passw|credential|api[_-]?key|private[_-]?key|auth|\b(AKIA|ghp_|gho_|github_pat_|sk-|xox[abp]-)|[A-Za-z0-9+/=_-]{32,}/i
+
 // The lines of `text` that hold a word of the claim, for the model to read.
 export const excerptsFor = (claim: Claim, text: string): string[] => {
   const stem = claim.shown.replace(/^-+/, '').replace(/^(npm|pnpm|yarn|bun) (run )?/, '')
@@ -382,7 +387,7 @@ export const excerptsFor = (claim: Claim, text: string): string[] => {
   if (stems.length === 0) return []
   return text
     .split('\n')
-    .filter(line => stems.some(one => line.toLowerCase().includes(one)))
+    .filter(line => stems.some(one => line.toLowerCase().includes(one)) && !SECRET_LINE.test(line))
     .slice(0, 6)
     .map(clipLine)
 }

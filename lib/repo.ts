@@ -13,6 +13,8 @@ export type Files = {
 
 const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'target', 'vendor', '.git', '.next', '.cache', '__pycache__', '.venv', 'venv'])
 const SOURCE = /\.(ts|tsx|mts|js|jsx|mjs|cjs|py|go|rs|rb|sh|bash|java|kt|json|ya?ml|toml|ini|cfg)$|(^|\/)(Makefile|Dockerfile|Containerfile|justfile)$/
+// A data file with a name that suggests a credential stays out of the text.
+const SECRET_FILE = /(^|\/)[^/]*(secret|credential|token|passw|private|auth|\.pem|\.key)[^/]*\.(json|ya?ml|toml|ini|cfg|pem|key)$/i
 const SKIP_FILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[\w.-]*\.json|.*\.min\.js|.*\.d\.ts)$/
 const MAX_FILES = 2000
 const MAX_DEPTH = 4
@@ -122,6 +124,7 @@ export const gatherRepo = async (files: Files, root: string, folder: string, cla
   const found: string[] = []
   for (const path of pathsOf(claims)) {
     const bare = path.replace(/^\.\//, '').replace(/\/$/, '')
+    if (bare.startsWith('/') || bare.split('/').includes('..')) continue
     const places = [`${root}/${bare}`, `${folder}/${bare}`]
     for (const place of places) {
       if (await files.exists(place).catch(() => false)) {
@@ -135,7 +138,7 @@ export const gatherRepo = async (files: Files, root: string, folder: string, cla
   let isComplete = isIndexComplete
   if (needsText) {
     const candidates = list
-      .filter(one => !one.endsWith('/') && SOURCE.test(one) && !SKIP_FILE.test(one))
+      .filter(one => !one.endsWith('/') && SOURCE.test(one) && !SKIP_FILE.test(one) && !SECRET_FILE.test(one))
       .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
     if (candidates.length > MAX_TEXT_FILES) isComplete = false
     const parts: string[] = []

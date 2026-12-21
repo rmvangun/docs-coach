@@ -38,7 +38,7 @@ import { paragraphAt } from '../../lib/text'
 import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
-import { labelsFor, type Rework } from '../../lib/rework'
+import { labelsFor, sectionsOf, type Rework } from '../../lib/rework'
 import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
@@ -100,9 +100,22 @@ export const scaffoldsField = StateField.define<string[]>({
   },
 })
 
+// The ids of the topics that the section of the caret covers in part, or
+// undefined when no reading of the doc is there. A section is found by the
+// text of its heading, as its label is.
+const nearOf = (state: EditorState, rework: Rework | undefined): string[] | undefined => {
+  if (rework === undefined) return undefined
+  const line = state.doc.lineAt(state.selection.main.head).number
+  const section = sectionsOf(state.doc.toString()).find(one => one.from <= line && line <= one.to)
+  if (section === undefined) return []
+  return rework.topics.filter(one => one.state === 'partly' && one.heading === section.heading).map(one => one.id)
+}
+
 export const questionOf = (state: EditorState): Question | undefined => {
   const model = state.field(modelField)
-  return nextQuestion(model.brief, model.statuses, model.skippedQuestions, model.isRework === true)
+  const isRework = model.isRework === true
+  const near = isRework ? nearOf(state, model.rework) : undefined
+  return nextQuestion(model.brief, model.statuses, model.skippedQuestions, isRework, near)
 }
 
 // ---- the ghost block -----------------------------------------------------

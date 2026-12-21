@@ -704,6 +704,22 @@ describe('rework', () => {
     assert.equal(h.state.doc.toString(), doc)
   })
 
+  test('the question is about the section of the caret', () => {
+    const statuses = [{ ...open('install'), state: 'partly' as const }, { ...open('use'), state: 'partly' as const, detail: 'The flags.' }]
+    const both: Rework = {
+      ...rework,
+      topics: [
+        { id: 'install', state: 'partly', heading: 'Tool', from: 1, to: 4, detail: '' },
+        { id: 'use', state: 'partly', heading: 'Install', from: 5, to: 8, detail: 'The flags.' },
+      ],
+    }
+    const h = made({ statuses, isRework: true, rework: both })
+    assert.equal(questionOf(h.state)?.topicId, 'install')
+    apply(h, { selection: { anchor: doc.indexOf('Run it.') } })
+    assert.equal(questionOf(h.state)?.topicId, 'use')
+    assert.match(questionOf(h.state)?.text ?? '', /The flags\.$/)
+  })
+
   test('a partly covered topic keeps its question only in rework', () => {
     const statuses = [{ ...open('install'), state: 'covered' as const }, { ...open('use'), state: 'partly' as const }]
     assert.equal(questionOf(made({ statuses }).state), undefined)

@@ -44,7 +44,7 @@ import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
 // ---- the marks of the plugin's own changes ------------------------------
 
-export type Mark = 'scaffold' | 'leadin' | 'rephrase' | 'link' | 'fix' | 'load'
+export type Mark = 'scaffold' | 'leadin' | 'rephrase' | 'link' | 'fix' | 'refresh' | 'load'
 export const markOf = Annotation.define<Mark>()
 
 // The id of the suggestion that a marked change accepts.
@@ -88,7 +88,8 @@ export const scaffoldsField = StateField.define<string[]>({
     let next = list
     for (const effect of tr.effects) if (effect.is(setScaffolds)) next = effect.value
     if (!tr.docChanged) return next
-    if (tr.annotation(markOf) === 'scaffold' || tr.annotation(markOf) === 'leadin') {
+    const mark = tr.annotation(markOf)
+    if (mark === 'scaffold' || mark === 'leadin' || mark === 'refresh') {
       tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
         next = [...next, inserted.toString()]
       })
@@ -125,6 +126,7 @@ export const ghostOf = (state: EditorState): Ghost | undefined => {
 export const SCAFFOLD_ID = 'scaffold'
 export const LEADIN_ID = 'leadin'
 export const rephraseId = (noteId: string): string => `rephrase:${noteId}`
+export const refreshId = (noteId: string): string => `refresh:${noteId}`
 
 export const selectGhost = StateEffect.define<string | undefined>()
 
@@ -294,36 +296,62 @@ export const rephraseSpec = (note: Note): TransactionSpec | undefined => {
   }
 }
 
+// Gives the node of the note with a refresh whose id is `noteId`.
+export const refreshNoteOf = (state: EditorState, noteId: string): Note | undefined =>
+  state.field(notesField).find(one => one.id === noteId && one.refresh !== undefined)
+
+// Gives the transaction that replaces the stale block of `note` with the
+// block as its source file has it now, as one step that one undo removes.
+export const refreshSpec = (note: Note): TransactionSpec | undefined => {
+  if (note.refresh === undefined) return undefined
+  return {
+    changes: { from: note.from, to: note.to, insert: note.refresh },
+    selection: { anchor: note.from + note.refresh.length },
+    annotations: [markOf.of('refresh'), offerOf.of(note.id), Transaction.userEvent.of('input.refresh'), isolateHistory.of('full')],
+    scrollIntoView: true,
+  }
+}
+
 class RephraseWidget extends WidgetType {
   constructor(
     readonly id: string,
     readonly text: string,
     readonly isSelected: boolean,
+    readonly isRefresh = false,
   ) {
     super()
   }
 
   eq(other: RephraseWidget): boolean {
-    return other.id === this.id && other.text === this.text && other.isSelected === this.isSelected
+    return other.id === this.id && other.text === this.text && other.isSelected === this.isSelected && other.isRefresh === this.isRefresh
   }
 
   toDOM(): HTMLElement {
     const box = document.createElement('div')
     box.className = this.isSelected ? 'ghost ghost-rephrase ghost-selected' : 'ghost ghost-rephrase'
-    box.dataset.ghost = rephraseId(this.id)
+    box.dataset.ghost = this.isRefresh ? refreshId(this.id) : rephraseId(this.id)
     box.setAttribute('role', 'button')
-    box.setAttribute('aria-label', `Suggested rephrase of the sentence above: ${this.text} Press Tab to use it.`)
+    box.setAttribute(
+      'aria-label',
+      this.isRefresh
+        ? `The block above, as its source file has it now: ${this.text} Press Tab to use it.`
+        : `Suggested rephrase of the sentence above: ${this.text} Press Tab to use it.`,
+    )
     const label = document.createElement('div')
     label.className = 'ghost-label'
-    label.textContent = 'A rephrase of the sentence above'
+    label.textContent = this.isRefresh ? 'The block above, as its source file has it now' : 'A rephrase of the sentence above'
     const body = document.createElement('div')
     body.className = 'wc-ghost-text'
     body.textContent = this.text
     const hint = document.createElement('div')
     hint.className = 'ghost-hint'
-    hint.textContent = this.isSelected
-      ? 'Press Tab or click again to replace the sentence.'
-      : 'Click to select, or press Tab with the cursor in this paragraph.'
+    hint.textContent = this.isRefresh
+      ? this.isSelected
+        ? 'Press Tab or click again to replace the block.'
+        : 'Click to select, or press Tab with the cursor in this block.'
+      : this.isSelected
+        ? 'Press Tab or click again to replace the sentence.'
+        : 'Click to select, or press Tab with the cursor in this paragraph.'
     box.append(label, body, hint)
     return box
   }
@@ -432,7 +460,13 @@ export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
     const note = rephraseOf(state, selected.slice('rephrase:'.length))
     return note === undefined ? undefined : rephraseSpec(note)
   }
+  if (selected?.startsWith('refresh:') === true) {
+    const note = refreshNoteOf(state, selected.slice('refresh:'.length))
+    return note === undefined ? undefined : refreshSpec(note)
+  }
   const doc = state.doc.toString()
+  const stale = state.field(notesField).find(one => one.refresh !== undefined && head >= one.from && head < one.to)
+  if (stale !== undefined) return refreshSpec(stale)
   for (const note of state.field(notesField)) {
     if (note.rephrase === undefined) continue
     const range = paragraphAt(doc, note.from)
@@ -464,6 +498,11 @@ export const acceptGhost = (view: EditorView, id: string): boolean => {
         ? (() => {
             const note = rephraseOf(view.state, id.slice('rephrase:'.length))
             return note === undefined ? undefined : rephraseSpec(note)
+          })()
+        : id.startsWith('refresh:')
+        ? (() => {
+            const note = refreshNoteOf(view.state, id.slice('refresh:'.length))
+            return note === undefined ? undefined : refreshSpec(note)
           })()
         : undefined
   if (spec === undefined) return false
@@ -497,7 +536,7 @@ export const editRules = (onRefuse: Refuse) => [
   EditorState.transactionFilter.of(tr => {
     if (!tr.docChanged) return tr
     const mark = tr.annotation(markOf)
-    const needsBefore = mark === 'scaffold' || mark === 'leadin' || mark === 'rephrase' || mark === 'link' || mark === 'fix'
+    const needsBefore = mark === 'scaffold' || mark === 'leadin' || mark === 'rephrase' || mark === 'link' || mark === 'fix' || mark === 'refresh'
     const verdict = classifyEdit(
       {
         event: tr.annotation(Transaction.userEvent),
@@ -528,6 +567,10 @@ const offeredFor = (state: EditorState, mark: Mark, id: string | undefined): Off
     return note?.rephrase === undefined ? undefined : { kind: 'rephrase', from: note.from, to: note.to, text: note.rephrase }
   }
   if (mark === 'fix') return fixOffered(state, id)
+  if (mark === 'refresh') {
+    const note = id === undefined ? undefined : refreshNoteOf(state, id)
+    return note?.refresh === undefined ? undefined : { kind: 'refresh', from: note.from, to: note.to, text: note.refresh }
+  }
   if (mark === 'link') {
     const link = state.field(linksField).find(one => one.id === id)
     return link === undefined ? undefined : { kind: 'link', from: link.from, to: link.to, url: link.url }
@@ -571,10 +614,13 @@ export const notesField = StateField.define<Note[]>({
       const selected = state.field(ghostSelected)
       return Decoration.set(
         state.field(field)
-          .filter(note => note.rephrase !== undefined)
+          .filter(note => note.rephrase !== undefined || note.refresh !== undefined)
           .map(note =>
             Decoration.widget({
-              widget: new RephraseWidget(note.id, note.rephrase ?? '', selected === rephraseId(note.id)),
+              widget:
+                note.refresh !== undefined
+                  ? new RephraseWidget(note.id, note.refresh, selected === refreshId(note.id), true)
+                  : new RephraseWidget(note.id, note.rephrase ?? '', selected === rephraseId(note.id)),
               block: true,
               side: 1,
             }).range(state.doc.lineAt(Math.min(note.to, state.doc.length)).to),

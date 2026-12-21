@@ -9,7 +9,10 @@
 //   the ghost block showed;
 // - a link: the person's own words, put in a Markdown link;
 // - a fix: the words of one flagged word or phrase, replaced by the
-//   suggestion that the tooltip of the flag showed.
+//   suggestion that the tooltip of the flag showed;
+// - a refresh: a block of code that the plugin inserted earlier, replaced by
+//   the block that the ghost showed, the same lines of its source file as
+//   the file has them now.
 //
 // The plugin cannot write text in any other way. This module decides on a
 // plain description of the change, so that the rules have a test that
@@ -21,7 +24,7 @@ export type EditInfo = {
   // The user event of the change, such as `input.type` or `delete.backward`.
   event: string | undefined
   // The mark that the plugin put on its own change.
-  mark?: 'scaffold' | 'leadin' | 'rephrase' | 'link' | 'fix' | 'load'
+  mark?: 'scaffold' | 'leadin' | 'rephrase' | 'link' | 'fix' | 'refresh' | 'load'
   edits: Edit[]
   // The text before the change.
   before: string
@@ -34,6 +37,7 @@ export type Offered =
   | { kind: 'rephrase'; from: number; to: number; text: string }
   | { kind: 'link'; from: number; to: number; url: string }
   | { kind: 'fix'; from: number; to: number; text: string }
+  | { kind: 'refresh'; from: number; to: number; text: string }
 
 export type Verdict = { isAllowed: true } | { isAllowed: false; reason: string }
 
@@ -42,6 +46,10 @@ const no = (reason: string): Verdict => ({ isAllowed: false, reason })
 
 // A line break, list marker, or indent that the editor adds for Enter.
 const LAYOUT = /^\s*([-*+>]|\d{1,9}[.)])?[ \t]*(\[[ xX]\][ \t]*)?$/
+
+// True when `text` is one fenced block, from its opening fence to its
+// closing fence.
+const isFenced = (text: string): boolean => /^```[\w+-]*\n[\s\S]*\n```$/.test(text) && text.indexOf('\n```', 3) === text.length - 4
 
 // Decides on a change. `offered` is the ghost that the change claims to
 // accept, or undefined when the editor offers none. A marked change has to
@@ -100,6 +108,22 @@ export const classifyEdit = (info: EditInfo, offered: Offered | undefined): Verd
       return yes
     }
     return no('The text is not the offered fix.')
+  }
+  if (info.mark === 'refresh') {
+    const [one] = info.edits
+    if (
+      info.edits.length === 1 &&
+      one !== undefined &&
+      offered?.kind === 'refresh' &&
+      one.from === offered.from &&
+      one.to === offered.to &&
+      one.insert === offered.text &&
+      isFenced(offered.text) &&
+      isFenced(info.before.slice(one.from, one.to))
+    ) {
+      return yes
+    }
+    return no('The text is not the offered block.')
   }
   if (info.mark === 'link') {
     if (offered?.kind !== 'link' || !isLinkMarkupOnly(info.before, info.edits)) return no('The change adds more than a link.')

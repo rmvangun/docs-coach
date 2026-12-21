@@ -253,6 +253,12 @@ var parseCode = (value) => {
   if (text.includes("```") || text.includes("~~~")) return "`code.text` has a code fence.";
   return { lang, text };
 };
+var codeBlock = (code) => `\`\`\`${code.lang}
+${code.text}
+\`\`\``;
+var mermaidBlock = (text) => `\`\`\`mermaid
+${text}
+\`\`\``;
 var hasHeading = (doc, heading) => doc.split("\n").some((line) => line.trim() === heading.trim());
 
 // lib/coverage.ts
@@ -288,6 +294,57 @@ var markHeadings = (statuses, brief, doc) => statuses.map((status) => {
 });
 var setSkipped = (statuses, id, skipped) => statuses.map((status) => status.id === id ? { ...status, skipped } : status);
 
+// lib/notes.ts
+var MAX_VISIBLE = 2;
+var GATE = { minGapMs: 8e3, windowMs: 10 * 6e4, maxPerWindow: 10 };
+var NoteGate = class {
+  constructor(options = GATE) {
+    this.options = options;
+  }
+  options;
+  times = [];
+  busy = false;
+  canAsk(now) {
+    this.times = this.times.filter((t) => now - t < this.options.windowMs);
+    if (this.busy) return false;
+    const last = this.times[this.times.length - 1];
+    if (last !== void 0 && now - last < this.options.minGapMs) return false;
+    return this.times.length < this.options.maxPerWindow;
+  }
+  start(now) {
+    this.times.push(now);
+    this.busy = true;
+  }
+  finish() {
+    this.busy = false;
+  }
+};
+
+// lib/fresh.ts
+var BLOCKS_MAX = 20;
+var insertedBlocks = (scaffolds) => {
+  const found = [];
+  for (const text of scaffolds) {
+    for (const one of text.matchAll(/^```([\w+-]*)\n([\s\S]*?)\n```$/gm)) {
+      const lang = one[1] ?? "";
+      const code = one[2] ?? "";
+      if (code.trim() === "") continue;
+      found.push({ kind: lang === "mermaid" ? "mermaid" : "code", lang, text: code });
+    }
+  }
+  return found.slice(0, BLOCKS_MAX);
+};
+var blockText = (block) => block.kind === "mermaid" ? mermaidBlock(block.text) : codeBlock({ lang: block.lang, text: block.text });
+var trackBlocks = (blocks, brief, known) => {
+  const tracked = [];
+  for (const block of blocks) {
+    const topic = brief.topics.find((one) => block.kind === "mermaid" ? one.mermaid === block.text : one.code?.text === block.text);
+    const source = topic?.source ?? known[block.text];
+    if (source !== void 0) tracked.push({ ...block, source });
+  }
+  return tracked;
+};
+
 // lib/paths.ts
 var draftName = (path3) => {
   const readable = path3.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-120);
@@ -317,32 +374,6 @@ var startDraft = (abs, brief, fileText, kept) => {
     tried: base?.tried ?? [],
     scaffolds: base?.scaffolds ?? []
   };
-};
-
-// lib/notes.ts
-var MAX_VISIBLE = 2;
-var GATE = { minGapMs: 8e3, windowMs: 10 * 6e4, maxPerWindow: 10 };
-var NoteGate = class {
-  constructor(options = GATE) {
-    this.options = options;
-  }
-  options;
-  times = [];
-  busy = false;
-  canAsk(now) {
-    this.times = this.times.filter((t) => now - t < this.options.windowMs);
-    if (this.busy) return false;
-    const last = this.times[this.times.length - 1];
-    if (last !== void 0 && now - last < this.options.minGapMs) return false;
-    return this.times.length < this.options.maxPerWindow;
-  }
-  start(now) {
-    this.times.push(now);
-    this.busy = true;
-  }
-  finish() {
-    this.busy = false;
-  }
 };
 
 // lib/rework.ts
@@ -428,6 +459,8 @@ var COVER_URGENT_GAP_MS = 3e3;
 var COVER_MIN_CHARS = 20;
 var WAIT_MODEL_MS = 7e4;
 var WAIT_SAVE_MS = 15e3;
+var FRESH_PAUSE_MS = 1500;
+var FRESH_EVERY_MS = 5e3;
 fs2.mkdirSync(SPOOL, { recursive: true });
 var token = crypto.randomBytes(16).toString("hex");
 var port = 0;
@@ -494,6 +527,12 @@ var openDoc = (request) => {
     isChecking: false,
     coverTimer: void 0,
     isSaving: false,
+    codeSources: /* @__PURE__ */ new Map(),
+    diagramTexts: /* @__PURE__ */ new Set(),
+    topicTexts: /* @__PURE__ */ new Map(),
+    freshTimer: void 0,
+    isFreshing: false,
+    staleSent: "",
     isRework: false,
     rework: void 0
   };
@@ -584,7 +623,8 @@ var review = async (doc, body) => {
           before: body.before,
           linked: linkedNames(doc),
           headings: headingsOf(doc.draft.text),
-          wantNotes: body.visible < MAX_VISIBLE
+          wantNotes: body.visible < MAX_VISIBLE,
+          checkClaims: !(doc.draft.scaffolds ?? []).some((one) => one.includes(body.paragraph.trim()))
         },
         WAIT_MODEL_MS
       );
@@ -603,6 +643,68 @@ var review = async (doc, body) => {
   })();
   return true;
 };
+var scheduleFresh = (doc) => {
+  doc.staleSent = "";
+  if (doc.freshTimer !== void 0) clearTimeout(doc.freshTimer);
+  doc.freshTimer = setTimeout(() => void checkFresh(doc), FRESH_PAUSE_MS);
+};
+var followRefresh = (doc) => {
+  let isChanged = false;
+  for (const topic of doc.brief.topics) {
+    const old = doc.topicTexts.get(topic.id) ?? { code: topic.code?.text, mermaid: topic.mermaid };
+    doc.topicTexts.set(topic.id, old);
+    if (topic.code !== void 0 && old.code !== void 0 && !doc.draft.text.includes(topic.code.text)) {
+      const next = doc.draft.text.includes(old.code) ? old.code : [...doc.codeSources].find(([text, source]) => source === topic.source && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
+      if (next !== void 0) {
+        topic.code = { ...topic.code, text: next };
+        isChanged = true;
+      }
+    }
+    if (topic.mermaid !== void 0 && old.mermaid !== void 0 && !doc.draft.text.includes(topic.mermaid)) {
+      const next = doc.draft.text.includes(old.mermaid) ? old.mermaid : [...doc.codeSources].find(([text, source]) => source === topic.source && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
+      if (next !== void 0) {
+        topic.mermaid = next;
+        isChanged = true;
+      }
+    }
+  }
+  return isChanged;
+};
+var checkFresh = async (doc) => {
+  doc.freshTimer = void 0;
+  if (doc.isFreshing || doc.clients.size === 0) return;
+  if (followRefresh(doc)) send(doc, "state", stateOf(doc));
+  const blocks = trackBlocks(
+    insertedBlocks(doc.draft.scaffolds ?? []).filter((one) => doc.draft.text.includes(blockText(one))),
+    doc.brief,
+    Object.fromEntries(doc.codeSources)
+  );
+  doc.isFreshing = true;
+  try {
+    let stale = [];
+    if (blocks.length > 0) {
+      const answer = await ask({ id: newId("fresh"), kind: "fresh", abs: doc.abs, blocks }, WAIT_SAVE_MS);
+      if (!answer.ok || answer.kind !== "fresh") return;
+      stale = answer.stale;
+    }
+    for (const one of stale) {
+      const inner = one.fresh === void 0 ? void 0 : insertedBlocks([one.fresh])[0];
+      if (inner === void 0) continue;
+      doc.codeSources.set(inner.text, one.source);
+      if (inner.kind === "mermaid") doc.diagramTexts.add(inner.text);
+    }
+    const key = JSON.stringify(stale);
+    if (key === doc.staleSent) return;
+    doc.staleSent = key;
+    send(doc, "stale", { blocks: stale });
+  } catch {
+  } finally {
+    doc.isFreshing = false;
+  }
+};
+setInterval(() => {
+  for (const doc of docs.values()) if (doc.clients.size > 0) void checkFresh(doc);
+}, FRESH_EVERY_MS);
 var save = async (doc, text) => {
   if (doc.isSaving) return { ok: false, error: "A save is running." };
   doc.isSaving = true;
@@ -689,6 +791,8 @@ var handle = async (req, res) => {
     res.writeHead(200, { ...headers, "content-type": "text/event-stream", connection: "keep-alive" });
     res.write("retry: 2000\n\n");
     doc.clients.add(res);
+    doc.staleSent = "";
+    scheduleFresh(doc);
     const beat = setInterval(() => res.write(": beat\n\n"), 15e3);
     req.on("close", () => {
       clearInterval(beat);
@@ -718,6 +822,7 @@ var handle = async (req, res) => {
     doc.draft.scaffolds = scaffolds;
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text);
     persist(doc);
+    scheduleFresh(doc);
     scheduleCoverage(doc, body.urgent === true);
     return json(res, 200, { ok: true, statuses: doc.draft.statuses });
   }

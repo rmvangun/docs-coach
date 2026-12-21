@@ -13,11 +13,14 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
+import { CLAIM_SYSTEM, checkClaim, claimPrompt, excerptsFor, extractClaims, parseClaimReply, type Claim } from '../lib/claims'
+import { BLOCKS_MAX, staleOf, type Staleness } from '../lib/fresh'
+import { factsText, gatherRepo, packageName, repoRootOf, type Files } from '../lib/repo'
 import { readTemplate } from '../lib/template'
 import { COVER_SYSTEM, REVIEW_SYSTEM, REWORK_SYSTEM, REWORK_TEXT_MAX, coverPrompt, parseReview, reviewPrompt, reworkPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
 import { LINK_MAX, firstFree, isAnchor, isLocalPath, isUrl, knownLinks, type RawLink } from '../lib/links'
-import { noteProblem, type RawNote } from '../lib/notes'
+import { MAX_VISIBLE, noteProblem, type RawNote } from '../lib/notes'
 import { hashText, isUnder, realPathOf, resolvePath, type Look } from '../lib/paths'
 import {
   ReworkCache,
@@ -31,6 +34,7 @@ import {
 } from '../lib/rework'
 import { proseOf, wordsOf } from '../lib/text'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
+import type { Repo } from '../lib/claims'
 
 type Dollar = EngineInterface
 
@@ -154,6 +158,12 @@ export const register: Register = on => {
   })
 }
 
+const filesOf = ($: Dollar): Files => ({
+  read: path => $.fs.read(path),
+  list: path => $.fs.list(path),
+  exists: path => $.fs.exists(path),
+})
+
 const lookOf = ($: Dollar): Look => ({
   stat: (path, options) => $.fs.stat(path, options),
   exists: path => $.fs.exists(path),
@@ -242,7 +252,7 @@ const openDoc = async (
 
 // The loop that answers the requests of the editor server. A model call
 // runs alone, one after the other, so that the session never has two of
-// them from this plugin at once. A save runs at once.
+// them from this plugin at once. A save and a freshness check run at once.
 const startLoop = ($: Dollar, dir: string): (() => void) => {
   const seen = new Set<string>()
   let chain: Promise<void> = Promise.resolve()
@@ -273,9 +283,9 @@ const startLoop = ($: Dollar, dir: string): (() => void) => {
       for (const entry of entries) {
         if (!/^req-[\w-]+\.json$/.test(entry.name) || seen.has(entry.name)) continue
         seen.add(entry.name)
-        const isSave = entry.name.startsWith('req-save-')
+        const isQuick = entry.name.startsWith('req-save-') || entry.name.startsWith('req-fresh-')
         const run = () => handle(entry.name).finally(() => seen.delete(entry.name))
-        if (isSave) void run()
+        if (isQuick) void run()
         else chain = chain.then(run)
       }
     } finally {
@@ -307,6 +317,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
   }
   if (request.kind === 'rework') return rework($, request)
   if (request.kind === 'review') return review($, request)
+  if (request.kind === 'fresh') return fresh($, request)
   throw new Error('The request kind is not known.')
 }
 
@@ -381,8 +392,10 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
   )
   const linked = request.linked.filter((one): one is string => typeof one === 'string').slice(0, 40)
   const known = [...(brief.brief.links ?? [])]
+  const claimNotes = request.checkClaims === true && request.wantNotes === true ? await claimNotesFor($, request.paragraph, folder) : []
   const model: string = await $.session.model()
-  const reply = await $.model.complete({
+  const reply = await $.model
+    .complete({
     model,
     system: REVIEW_SYSTEM,
     prompt: reviewPrompt({
@@ -399,10 +412,19 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
     effort: 'low',
     timeoutMs: 40_000,
   })
-  if (!reply.isAnswered) throw new Error('The model gave no answer.')
+    .catch((error: unknown) => {
+      if (claimNotes.length > 0) return undefined
+      throw error
+    })
+  if (reply === undefined) return { id: request.id, ok: true, kind: 'review', notes: claimNotes, links: [] }
+  if (!reply.isAnswered) {
+    if (claimNotes.length > 0) return { id: request.id, ok: true, kind: 'review', notes: claimNotes, links: [] }
+    throw new Error('The model gave no answer.')
+  }
   const parsed = parseReview(reply.text)
-  const notes: RawNote[] =
+  const phrasing: RawNote[] =
     request.wantNotes === true ? parsed.notes.filter(one => noteProblem(one, request.paragraph) === undefined) : []
+  const notes: RawNote[] = [...phrasing.slice(0, Math.max(0, MAX_VISIBLE - claimNotes.length)), ...claimNotes]
   const candidates = [
     ...knownLinks(request.paragraph, [...known, ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]),
     ...parsed.links,
@@ -415,6 +437,121 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
     if (await isReachable($, folder, link.url, headings)) links.push(link)
   }
   return { id: request.id, ok: true, kind: 'review', notes, links }
+}
+
+const VERDICT_MAX = 300
+const MODEL_CLAIMS = 5
+// What the model said about a claim, by claim and facts. An empty string
+// means that the model found no mismatch.
+const verdicts = new Map<string, string>()
+
+// Checks the claims of `paragraph` against the repository and gives one
+// note for each mismatch. A claim that the facts do not decide gets no
+// note, unless the model reads excerpts of the repository and shows a
+// fact that contradicts it. The check never runs a command of the
+// repository, and it reads files only in a working folder of the session.
+const claimNotesFor = async ($: Dollar, paragraph: string, folder: string): Promise<RawNote[]> => {
+  try {
+    const cwd: string = await $.session.cwd()
+    const files = filesOf($)
+    const root = await repoRootOf(files, folder, cwd)
+    const place = await inside($, root)
+    if ('error' in place) return []
+    const name = await packageName(files, place.real)
+    const claims = extractClaims(paragraph, name)
+    if (claims.length === 0) return []
+    const repo = await gatherRepo(files, place.real, folder, claims)
+    const found: { claim: Claim; text: string }[] = []
+    const unclear: Claim[] = []
+    for (const claim of claims) {
+      const verdict = checkClaim(claim, repo)
+      if (verdict.state === 'mismatch') found.push({ claim, text: verdict.text })
+      else if (verdict.state === 'unknown') unclear.push(claim)
+    }
+    if (found.length < MAX_VISIBLE) {
+      for (const one of await modelClaims($, unclear, repo)) found.push(one)
+    }
+    const notes: RawNote[] = []
+    for (const one of found) {
+      const raw: RawNote = { text: one.text, quote: one.claim.quote, kind: 'claim' }
+      if (noteProblem(raw, paragraph) === undefined && !notes.some(other => other.text === raw.text)) notes.push(raw)
+    }
+    return notes.slice(0, MAX_VISIBLE)
+  } catch {
+    return []
+  }
+}
+
+// Asks the model about the claims that the facts do not decide, when the
+// repository has lines that name them. The answer is cached by claim and
+// by a hash of the facts.
+const modelClaims = async ($: Dollar, unclear: Claim[], repo: Repo): Promise<{ claim: Claim; text: string }[]> => {
+  const facts = factsText(repo)
+  const stamp = hashText(`${facts}\n${repo.text}`)
+  const asked: { claim: Claim; excerpts: string[] }[] = []
+  const found: { claim: Claim; text: string }[] = []
+  for (const claim of unclear) {
+    if (!['flag', 'env', 'port', 'version'].includes(claim.kind)) continue
+    const key = `${stamp}:${hashText(`${claim.kind}|${claim.shown}|${claim.line ?? ''}`)}`
+    const known = verdicts.get(key)
+    if (known !== undefined) {
+      if (known !== '') found.push({ claim, text: known })
+      continue
+    }
+    const excerpts = excerptsFor(claim, repo.text)
+    if (excerpts.length > 0) asked.push({ claim, excerpts })
+  }
+  if (asked.length === 0) return found
+  const batch = asked.slice(0, MODEL_CLAIMS)
+  const model: string = await $.session.model()
+  const reply = await $.model.complete({
+    model,
+    system: CLAIM_SYSTEM,
+    prompt: claimPrompt(batch, facts),
+    maxTokens: 800,
+    effort: 'low',
+    timeoutMs: 40_000,
+  })
+  if (!reply.isAnswered) return found
+  const said = parseClaimReply(reply.text)
+  if (verdicts.size > VERDICT_MAX) verdicts.clear()
+  for (const { claim } of batch) {
+    const key = `${stamp}:${hashText(`${claim.kind}|${claim.shown}|${claim.line ?? ''}`)}`
+    const one = said.find(item => item.claim === claim.shown)
+    verdicts.set(key, one?.text ?? '')
+    if (one !== undefined) found.push({ claim, text: one.text })
+  }
+  return found
+}
+
+// Compares each block that the plugin inserted with its source file now.
+// It reads no file outside a working folder.
+const fresh = async ($: Dollar, request: Extract<Request, { kind: 'fresh' }>): Promise<Answer> => {
+  if (typeof request.abs !== 'string' || !Array.isArray(request.blocks)) throw new Error('The request is not valid.')
+  const cwd: string = await $.session.cwd()
+  const userHome = await home($)
+  const stale: Staleness[] = []
+  const texts = new Map<string, string | undefined>()
+  for (const tracked of request.blocks.slice(0, BLOCKS_MAX)) {
+    if (typeof tracked?.source !== 'string' || typeof tracked.text !== 'string') continue
+    if (!texts.has(tracked.source)) {
+      const file = await inside($, resolvePath(cwd, tracked.source, userHome))
+      let text: string | undefined = ''
+      if (!('error' in file)) {
+        text = undefined
+        if (await $.fs.exists(file.real)) {
+          const body: string = await $.fs.read(file.real)
+          text = body.length > SOURCE_MAX ? '' : body
+        }
+      }
+      texts.set(tracked.source, text)
+    }
+    const current = texts.get(tracked.source)
+    if (current === '') continue
+    const one = staleOf(tracked, current)
+    if (one !== undefined) stale.push(one)
+  }
+  return { id: request.id, ok: true, kind: 'fresh', stale }
 }
 
 // The files of the folder as names that the person may write: the path, and

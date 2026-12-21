@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import { parseBrief } from '../../lib/brief'
 import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
+import { blockText, insertedBlocks, trackBlocks, type Staleness } from '../../lib/fresh'
 import { startDraft, type Draft } from '../../lib/draft'
 import { headingsOf } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
@@ -42,6 +43,8 @@ const COVER_URGENT_GAP_MS = 3000
 const COVER_MIN_CHARS = 20
 const WAIT_MODEL_MS = 70_000
 const WAIT_SAVE_MS = 15_000
+const FRESH_PAUSE_MS = 1500
+const FRESH_EVERY_MS = 5000
 
 fs.mkdirSync(SPOOL, { recursive: true })
 
@@ -101,6 +104,17 @@ type Doc = {
   isChecking: boolean
   coverTimer: NodeJS.Timeout | undefined
   isSaving: boolean
+  // The source file of each block that a refresh put in the draft, by the
+  // text of the block.
+  codeSources: Map<string, string>
+  // The texts in `codeSources` that are Mermaid diagrams.
+  diagramTexts: Set<string>
+  // The text of the code and the diagram of each topic, as the brief gave them.
+  topicTexts: Map<string, { code?: string; mermaid?: string }>
+  freshTimer: NodeJS.Timeout | undefined
+  isFreshing: boolean
+  // The last list of stale blocks that the page got, as text.
+  staleSent: string
   // True when the file had text before the coach began. The coach then
   // reads the doc against the topics instead of waiting for the person
   // to write.
@@ -144,6 +158,12 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     isChecking: false,
     coverTimer: undefined,
     isSaving: false,
+    codeSources: new Map(),
+    diagramTexts: new Set(),
+    topicTexts: new Map(),
+    freshTimer: undefined,
+    isFreshing: false,
+    staleSent: '',
     isRework: false,
     rework: undefined,
   }
@@ -254,6 +274,7 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
           linked: linkedNames(doc),
           headings: headingsOf(doc.draft.text),
           wantNotes: body.visible < MAX_VISIBLE,
+          checkClaims: !(doc.draft.scaffolds ?? []).some(one => one.includes(body.paragraph.trim())),
         },
         WAIT_MODEL_MS,
       )
@@ -272,6 +293,86 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
   })()
   return true
 }
+
+// ---- stale blocks -------------------------------------------------------
+
+// An edit can remove a mark, and an undo can bring the stale text back. So
+// a check after an edit always sends its result.
+const scheduleFresh = (doc: Doc): void => {
+  doc.staleSent = ''
+  if (doc.freshTimer !== undefined) clearTimeout(doc.freshTimer)
+  doc.freshTimer = setTimeout(() => void checkFresh(doc), FRESH_PAUSE_MS)
+}
+
+// A refresh puts the new text of a block in the draft. The topic of the
+// block takes the new text then, so the editor does not offer the old block
+// again. An undo of the refresh gives the old text back to the topic.
+const followRefresh = (doc: Doc): boolean => {
+  let isChanged = false
+  for (const topic of doc.brief.topics) {
+    const old = doc.topicTexts.get(topic.id) ?? { code: topic.code?.text, mermaid: topic.mermaid }
+    doc.topicTexts.set(topic.id, old)
+    if (topic.code !== undefined && old.code !== undefined && !doc.draft.text.includes(topic.code.text)) {
+      const next = doc.draft.text.includes(old.code)
+        ? old.code
+        : [...doc.codeSources].find(([text, source]) => source === topic.source && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
+      if (next !== undefined) {
+        topic.code = { ...topic.code, text: next }
+        isChanged = true
+      }
+    }
+    if (topic.mermaid !== undefined && old.mermaid !== undefined && !doc.draft.text.includes(topic.mermaid)) {
+      const next = doc.draft.text.includes(old.mermaid)
+        ? old.mermaid
+        : [...doc.codeSources].find(([text, source]) => source === topic.source && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
+      if (next !== undefined) {
+        topic.mermaid = next
+        isChanged = true
+      }
+    }
+  }
+  return isChanged
+}
+
+// Compares each block that the plugin inserted with the file that it came
+// from, and tells the page when the list of stale blocks changes.
+const checkFresh = async (doc: Doc): Promise<void> => {
+  doc.freshTimer = undefined
+  if (doc.isFreshing || doc.clients.size === 0) return
+  if (followRefresh(doc)) send(doc, 'state', stateOf(doc))
+  const blocks = trackBlocks(
+    insertedBlocks(doc.draft.scaffolds ?? []).filter(one => doc.draft.text.includes(blockText(one))),
+    doc.brief,
+    Object.fromEntries(doc.codeSources),
+  )
+  doc.isFreshing = true
+  try {
+    let stale: Staleness[] = []
+    if (blocks.length > 0) {
+      const answer = await ask({ id: newId('fresh'), kind: 'fresh', abs: doc.abs, blocks }, WAIT_SAVE_MS)
+      if (!answer.ok || answer.kind !== 'fresh') return
+      stale = answer.stale
+    }
+    for (const one of stale) {
+      const inner = one.fresh === undefined ? undefined : insertedBlocks([one.fresh])[0]
+      if (inner === undefined) continue
+      doc.codeSources.set(inner.text, one.source)
+      if (inner.kind === 'mermaid') doc.diagramTexts.add(inner.text)
+    }
+    const key = JSON.stringify(stale)
+    if (key === doc.staleSent) return
+    doc.staleSent = key
+    send(doc, 'stale', { blocks: stale })
+  } catch {
+    // The check is a convenience. The next pass tries again.
+  } finally {
+    doc.isFreshing = false
+  }
+}
+
+setInterval(() => {
+  for (const doc of docs.values()) if (doc.clients.size > 0) void checkFresh(doc)
+}, FRESH_EVERY_MS)
 
 // ---- save ---------------------------------------------------------------
 
@@ -380,6 +481,8 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     res.writeHead(200, { ...headers, 'content-type': 'text/event-stream', connection: 'keep-alive' })
     res.write('retry: 2000\n\n')
     doc.clients.add(res)
+    doc.staleSent = ''
+    scheduleFresh(doc)
     const beat = setInterval(() => res.write(': beat\n\n'), 15_000)
     req.on('close', () => {
       clearInterval(beat)
@@ -411,6 +514,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     doc.draft.scaffolds = scaffolds as string[]
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text)
     persist(doc)
+    scheduleFresh(doc)
     scheduleCoverage(doc, body.urgent === true)
     return json(res, 200, { ok: true, statuses: doc.draft.statuses })
   }

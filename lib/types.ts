@@ -73,6 +73,10 @@ export type Note = {
   qFrom: number
   qTo: number
   rephrase?: string
+  // For a stale block of code: the block as its source file has it now,
+  // from its opening fence to its closing fence. `from` to `to` is the
+  // block as the draft holds it.
+  refresh?: string
 }
 
 export type Link = { text: string; url: string }

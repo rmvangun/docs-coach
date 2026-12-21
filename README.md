@@ -53,6 +53,18 @@ already has text starts rework mode.
   problem, such as awkward wording, a run-on, or a long sentence, and
   gives no replacement words. Technical details are checked against the
   facts that Claude read in the repository.
+- **Claim checks.** A sentence that names a command, a flag, a path, a
+  port, or a version gets a note when the repository does not support it.
+  The coach reads `package.json`, the files of the repository, and the
+  ports in the source, and it never runs a command. When a check is
+  unsure, it gives no note. A note about a claim comes before a note about
+  wording, and at most 2 notes show.
+- **Stale blocks.** The editor marks a block that the accept key added when
+  its source file has changed since. The mark is a bar beside the block,
+  with a note. The note names the file and gives no words. The new block
+  shows as a ghost under the old one. Press Tab with the caret in the
+  block, or press "Use new block" on the note, to replace the old block.
+  One undo restores it. An edit inside the block removes the mark.
 - **Rephrase.** A note about a long or run-on sentence MAY also offer a
   rephrase of that sentence. The rephrase shows as a faded block under the
   sentence. Press Tab with the caret in the paragraph, or click the block
@@ -194,7 +206,7 @@ To try a change, start Claude Code with `claude --plugin-dir .`.
 | Path | Content |
 | --- | --- |
 | `hooks/register.ts` | The `write_open` tool, the model checks, and the save. |
-| `lib/` | Pure logic: brief, template, coverage, rework, notes, edit rules, links, scaffold. |
+| `lib/` | Pure logic: brief, template, coverage, rework, notes, claims, stale blocks, edit rules, links, scaffold. |
 | `src/server/` | The editor server. |
 | `src/editor/` | The editor page and its rules. |
 | `skills/write/` | The `/write` skill. |

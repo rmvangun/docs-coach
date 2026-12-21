@@ -10,8 +10,12 @@ The coach offers four things, each as a ghost that the person sees first
 and applies with the accept key: a section header, a block from the source
 file (also under a paragraph that leads in to it, such as "run:"), a link,
 and a rephrase of one long or run-on sentence. A note about
-wording names the problem and gives no replacement words. After the person
-answers a question, the coach moves to the next open topic.
+wording names the problem and gives no replacement words. The coach also
+notes each command, flag, path, port, or version in the draft that the
+repository does not support, and marks a block that it inserted when the
+source file has changed since. Those notes name the problem only. A stale
+block MAY come with the new block as a ghost that the person accepts. After
+the person answers a question, the coach moves to the next open topic.
 
 1. Find the file. Use the path that the person gave. When they gave none,
    ask for one. The file MUST be in a working folder of this session. The

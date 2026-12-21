@@ -17,6 +17,7 @@ import { headingsOf } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
+import { isRework, isReworkShape, statusesFromRework, type Rework } from '../../lib/rework'
 import { proseOf, withoutScaffolds } from '../../lib/text'
 import type { Brief, TopicStatus } from '../../lib/types'
 import { readDraft, writeDraft } from './store'
@@ -100,6 +101,12 @@ type Doc = {
   isChecking: boolean
   coverTimer: NodeJS.Timeout | undefined
   isSaving: boolean
+  // True when the file had text before the coach began. The coach then
+  // reads the doc against the topics instead of waiting for the person
+  // to write.
+  isRework: boolean
+  // The last result of the reading, for a doc in rework mode.
+  rework: Rework | undefined
 }
 
 const docs = new Map<string, Doc>()
@@ -137,16 +144,20 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     isChecking: false,
     coverTimer: undefined,
     isSaving: false,
+    isRework: false,
+    rework: undefined,
   }
   // A new base text needs a new coverage check, even when the text is the
   // same as the text that the last check read.
   if (old !== undefined && old.draft.baseHash !== draft.baseHash) doc.lastChecked = ''
+  doc.isRework = isRework(fileText ?? '')
+  if (!doc.isRework) doc.rework = undefined
   doc.path = request.path
   doc.brief = parsed.brief
   doc.draft = draft
   docs.set(key, doc)
   persist(doc)
-  scheduleCoverage(doc)
+  scheduleCoverage(doc, doc.isRework && doc.rework === undefined)
   send(doc, 'state', stateOf(doc))
   return { url: `http://127.0.0.1:${port}/?t=${token}&d=${key}` }
 }
@@ -158,6 +169,8 @@ const stateOf = (doc: Doc) => ({
   statuses: doc.draft.statuses,
   skippedQuestions: doc.draft.skippedQuestions,
   scaffolds: doc.draft.scaffolds ?? [],
+  isRework: doc.isRework,
+  rework: doc.rework ?? null,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
 })
 
@@ -185,8 +198,15 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
   doc.lastCheckAt = Date.now()
   send(doc, 'busy', { what: 'coverage' })
   try {
-    const answer = await ask({ id: newId('cov'), kind: 'coverage', brief: doc.brief, text: own }, WAIT_MODEL_MS)
-    if (answer.ok && answer.kind === 'coverage') {
+    const kind = doc.isRework ? 'rework' : 'coverage'
+    const answer = await ask({ id: newId('cov'), kind, brief: doc.brief, text: own }, WAIT_MODEL_MS)
+    if (answer.ok && answer.kind === 'rework' && isReworkShape(answer.rework, doc.brief)) {
+      doc.lastChecked = text
+      doc.rework = answer.rework
+      doc.draft.statuses = markHeadings(statusesFromRework(doc.draft.statuses, answer.rework), doc.brief, doc.draft.text)
+      persist(doc)
+      send(doc, 'rework', { rework: doc.rework, statuses: doc.draft.statuses })
+    } else if (answer.ok && answer.kind === 'coverage') {
       doc.lastChecked = text
       // Read the reply against the text that it checked. Later typing
       // moves the evidence, so a stale reply may lose a state, never gain one.

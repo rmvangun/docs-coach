@@ -9,6 +9,9 @@ import type { Brief, NoteKind } from './types'
 
 const TEXT_MAX = 12_000
 
+// A doc for rework is read from its start, and it may be longer than a draft.
+const REWORK_TEXT_MAX = 40_000
+
 const list = (items: string[]): string => (items.length === 0 ? '(none)' : items.map(one => `- ${one}`).join('\n'))
 
 const briefText = (brief: Brief): string =>
@@ -140,3 +143,31 @@ export const parseReview = (reply: string): Review => {
   const notes = raw.slice(0, MAX_VISIBLE).map(readNote).filter((one): one is RawNote => one !== undefined)
   return { notes, links: readLinks(body.links) }
 }
+
+export const REWORK_SYSTEM = [
+  'You read a doc that a person already wrote, and you check it against a list of topics. For',
+  'each topic, say how much of it the doc tells the reader.',
+  '',
+  'Reply with one JSON object and no other text:',
+  '{"topics": [{"id": "...", "state": "covered|partly|missing", "evidence": "...", "detail": "..."}]}',
+  '',
+  '"missing": the doc says nothing about the topic. "partly": the doc says some of it.',
+  '"covered": the doc tells the reader what the topic needs. A section may cover a topic under',
+  'a heading with another name, so read the text and not only the headings.',
+  '',
+  '"evidence" is an exact quote of the doc, copied character for character, 8 to 200',
+  'characters, from the text under a heading, never from a heading line. Give it for "covered"',
+  'and "partly". Without an exact quote, the state is "missing".',
+  '"detail" is for "partly": at most 160 characters that name the part of the topic that the',
+  'doc does not tell yet. Name only a fact that the doc lacks. Never write a sentence that the',
+  'person could copy into the doc.',
+  '',
+  'Judge only the text that you get. Write no text for the person. Give one entry for each',
+  'topic of the list.',
+].join('\n')
+
+export const reworkPrompt = (brief: Brief, ids: string[], text: string): string =>
+  [
+    `Topics:\n${briefText({ ...brief, topics: brief.topics.filter(topic => ids.includes(topic.id)) })}`,
+    `Doc text (the person's own words):\n<<<\n${text.length > REWORK_TEXT_MAX ? text.slice(0, REWORK_TEXT_MAX) : text}\n>>>`,
+  ].join('\n\n')

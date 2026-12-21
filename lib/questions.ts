@@ -20,11 +20,14 @@ export const questionFor = (topic: Topic): Question => ({
 // draft covers or covers in part, and a topic that the check flagged (the
 // person did answer it) have no question. The coverage column still names
 // what a partly covered topic lacks. `skippedQuestions` holds the ids that the person
-// skipped.
+// skipped. When `isRework` is true, the doc had text before the coach began,
+// and the person has not answered a question about it: a topic that the doc
+// covers in part keeps its question.
 export const nextQuestion = (
   brief: Brief,
   statuses: TopicStatus[],
   skippedQuestions: string[],
+  isRework = false,
 ): Question | undefined => {
   const order = isTemplated(brief)
     ? brief.topics
@@ -32,7 +35,8 @@ export const nextQuestion = (
   for (const topic of order) {
     const status = statuses.find(one => one.id === topic.id)
     if (status === undefined || status.skipped) continue
-    if (status.state === 'covered' || status.state === 'partly' || status.state === 'check') continue
+    if (status.state === 'covered' || status.state === 'check') continue
+    if (status.state === 'partly' && !isRework) continue
     if (skippedQuestions.includes(topic.id)) continue
     return questionFor(topic)
   }

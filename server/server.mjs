@@ -309,6 +309,37 @@ var NoteGate = class {
   }
 };
 
+// lib/rework.ts
+var REWORK_MIN_WORDS = 15;
+var wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
+var isRework = (text) => wordCount(proseOf(text)) >= REWORK_MIN_WORDS;
+var STATES = ["covered", "partly", "missing"];
+var statusesFromRework = (statuses, rework) => statuses.map((status) => {
+  const topic = rework.topics.find((one) => one.id === status.id);
+  if (topic === void 0) return status;
+  return {
+    ...status,
+    state: topic.state === "missing" ? "open" : topic.state,
+    detail: topic.state === "partly" ? topic.detail : ""
+  };
+});
+var isCount = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0;
+var isReworkShape = (value, brief) => {
+  if (typeof value !== "object" || value === null) return false;
+  const { hash, topics, sections } = value;
+  if (typeof hash !== "string" || !Array.isArray(topics) || !Array.isArray(sections)) return false;
+  const ids = new Set(brief.topics.map((topic) => topic.id));
+  const topicsOk = topics.every((one) => {
+    const t = one;
+    return typeof t === "object" && t !== null && typeof t.id === "string" && ids.has(t.id) && STATES.includes(t.state) && typeof t.heading === "string" && isCount(t.from) && isCount(t.to) && typeof t.detail === "string";
+  });
+  const sectionsOk = sections.every((one) => {
+    const t = one;
+    return typeof t === "object" && t !== null && typeof t.heading === "string" && isCount(t.level) && isCount(t.from) && isCount(t.to) && Array.isArray(t.topics) && t.topics.every((id) => typeof id === "string");
+  });
+  return topicsOk && sectionsOk;
+};
+
 // src/server/store.ts
 import fs from "node:fs";
 import path from "node:path";
@@ -418,15 +449,19 @@ var openDoc = (request) => {
     lastCheckAt: 0,
     isChecking: false,
     coverTimer: void 0,
-    isSaving: false
+    isSaving: false,
+    isRework: false,
+    rework: void 0
   };
   if (old !== void 0 && old.draft.baseHash !== draft.baseHash) doc.lastChecked = "";
+  doc.isRework = isRework(fileText ?? "");
+  if (!doc.isRework) doc.rework = void 0;
   doc.path = request.path;
   doc.brief = parsed.brief;
   doc.draft = draft;
   docs.set(key, doc);
   persist(doc);
-  scheduleCoverage(doc);
+  scheduleCoverage(doc, doc.isRework && doc.rework === void 0);
   send(doc, "state", stateOf(doc));
   return { url: `http://127.0.0.1:${port}/?t=${token}&d=${key}` };
 };
@@ -437,6 +472,8 @@ var stateOf = (doc) => ({
   statuses: doc.draft.statuses,
   skippedQuestions: doc.draft.skippedQuestions,
   scaffolds: doc.draft.scaffolds ?? [],
+  isRework: doc.isRework,
+  rework: doc.rework ?? null,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash
 });
 var errorText = (error) => error instanceof Error ? error.message : "The check failed.";
@@ -457,8 +494,15 @@ var checkCoverage = async (doc) => {
   doc.lastCheckAt = Date.now();
   send(doc, "busy", { what: "coverage" });
   try {
-    const answer = await ask({ id: newId("cov"), kind: "coverage", brief: doc.brief, text: own }, WAIT_MODEL_MS);
-    if (answer.ok && answer.kind === "coverage") {
+    const kind = doc.isRework ? "rework" : "coverage";
+    const answer = await ask({ id: newId("cov"), kind, brief: doc.brief, text: own }, WAIT_MODEL_MS);
+    if (answer.ok && answer.kind === "rework" && isReworkShape(answer.rework, doc.brief)) {
+      doc.lastChecked = text;
+      doc.rework = answer.rework;
+      doc.draft.statuses = markHeadings(statusesFromRework(doc.draft.statuses, answer.rework), doc.brief, doc.draft.text);
+      persist(doc);
+      send(doc, "rework", { rework: doc.rework, statuses: doc.draft.statuses });
+    } else if (answer.ok && answer.kind === "coverage") {
       doc.lastChecked = text;
       const replies = answer.topics;
       const next = applyCoverage(doc.draft.statuses, replies, withoutScaffolds(doc.draft.text, doc.draft.scaffolds ?? []));

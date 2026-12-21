@@ -11,6 +11,18 @@ import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
 import { nextQuestion } from '../lib/questions'
 import { classifyEdit, type Offered } from '../lib/rules'
 import { offerFor, offerText } from '../lib/scaffold'
+import {
+  ReworkCache,
+  applyReworkReplies,
+  buildRework,
+  isReworkShape,
+  isRework,
+  labelsFor,
+  matchTopics,
+  parseReworkReply,
+  sectionsOf,
+  statusesFromRework,
+} from '../lib/rework'
 import { readTemplate } from '../lib/template'
 import { longestSharedRun, paragraphAt, proseOf, sentenceAround, SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
 
@@ -795,5 +807,183 @@ describe('lead-in blocks', () => {
     expect(classifyEdit(edit(before.length, text + 'rm -rf /'), offered).isAllowed).toBe(false)
     expect(classifyEdit(edit(0, text), offered).isAllowed).toBe(false)
     expect(classifyEdit(edit(before.length, text), undefined).isAllowed).toBe(false)
+  })
+})
+
+const README = [
+  '# Tool',
+  '',
+  'A small tool for people who write docs. It reads a folder and gives each file a short report.',
+  '',
+  '## Install',
+  '',
+  'Run `npm install` in the folder. The tool requires Node 20 or newer to run.',
+  '',
+  '## Getting started',
+  '',
+  'Open a file with the editor and write a first line.',
+  '',
+  '```sh',
+  '# not a heading',
+  '```',
+  '',
+  '## Limits',
+  '',
+  'Files can be big.',
+  '',
+  '## Credits',
+  '',
+  'Thanks to all who helped.',
+].join('\n')
+
+const REWORK_BRIEF = parseBrief({
+  topics: [
+    { title: 'Install', source: 'README.md', level: 'required', facts: ['The tool requires Node 20 or newer.'] },
+    { title: 'Usage', source: 'src/cli.ts', level: 'required', facts: ['The tool opens a file in the editor.'] },
+    { title: 'Config', source: 'src/config.ts', level: 'required', facts: ['`CONFIG_PATH` sets the config file.'] },
+    { title: 'Limits', source: 'src/limits.ts', level: 'suggested', facts: ['The tool reads files up to 2 MB.'] },
+  ],
+})
+
+const reworkBrief = () => {
+  if (!REWORK_BRIEF.isValid) throw new Error(REWORK_BRIEF.reason)
+  return REWORK_BRIEF.brief
+}
+
+describe('rework', () => {
+  test('starts only for a doc with body text beyond a title', async () => {
+    expect(isRework('')).toBe(false)
+    expect(isRework('# Tool\n')).toBe(false)
+    expect(isRework('# Tool\n\nA short line.\n')).toBe(false)
+    expect(isRework(README)).toBe(true)
+  })
+
+  test('splits the doc at its headings and skips a # line in a fence', async () => {
+    const sections = sectionsOf(README)
+    expect(sections.map(one => one.heading)).toEqual(['Tool', 'Install', 'Getting started', 'Limits', 'Credits'])
+    expect(sections[2]).toMatchObject({ level: 2, from: 9, to: 16 })
+    expect(sections[4]!.to).toBe(README.split('\n').length)
+  })
+
+  test('keeps the text before the first heading as a section with no heading', async () => {
+    const sections = sectionsOf('Some words first.\n\n## Install\n\nText.')
+    expect(sections[0]).toMatchObject({ heading: '', level: 0, from: 1, to: 2 })
+    expect(sections[1]).toMatchObject({ heading: 'Install', from: 3, to: 5 })
+  })
+
+  test('matches a topic by its facts and leaves the other topics unclear', async () => {
+    const match = matchTopics(reworkBrief(), README)
+    expect(match.topics[0]).toMatchObject({ id: 'install', state: 'covered', heading: 'Install', from: 5, to: 8 })
+    expect(match.unclear).toEqual(['usage', 'config', 'limits'])
+    expect(match.topics[1]!.state).toBe('missing')
+  })
+
+  test('guesses partly for a topic that a heading names without its facts', async () => {
+    const match = matchTopics(reworkBrief(), README)
+    expect(match.topics[3]).toMatchObject({ id: 'limits', state: 'partly', heading: 'Limits' })
+  })
+
+  test('covers a topic with no facts when a heading names it and the section has text', async () => {
+    const brief = parseBrief({ topics: [{ title: 'Credits', source: 'README.md', level: 'suggested', facts: [] }] })
+    if (!brief.isValid) throw new Error(brief.reason)
+    const long = README.replace('Thanks to all who helped.', 'Thanks to all of the people who helped to build the tool.')
+    expect(matchTopics(brief.brief, long).topics[0]).toMatchObject({ state: 'covered', heading: 'Credits' })
+    expect(matchTopics(brief.brief, README).topics[0]).toMatchObject({ state: 'partly' })
+  })
+
+  test('finds the code of a topic in the doc', async () => {
+    const brief = parseBrief({
+      topics: [{ title: 'Install', source: 'README.md', level: 'required', facts: [], code: { lang: 'sh', text: 'npm install' } }],
+    })
+    if (!brief.isValid) throw new Error(brief.reason)
+    expect(matchTopics(brief.brief, README).topics[0]).toMatchObject({ state: 'covered', heading: 'Install' })
+  })
+
+  test('reads the reply of the model', async () => {
+    const reply = '```json\n{"topics":[{"id":"usage","state":"covered","evidence":"Open a file with the editor","detail":""},{"id":"x","state":"bad"}]}\n```'
+    expect(parseReworkReply(reply)).toEqual([{ id: 'usage', state: 'covered', evidence: 'Open a file with the editor', detail: '' }])
+    expect(parseReworkReply('no json')).toEqual([])
+  })
+
+  test('takes a claim of the model only with evidence from the body of a section', async () => {
+    const match = matchTopics(reworkBrief(), README)
+    const claim = (id: string, state: 'covered' | 'partly' | 'missing', evidence: string) => ({ id, state, evidence, detail: 'Names the maximum.' })
+    const topics = applyReworkReplies(
+      match,
+      [
+        claim('usage', 'covered', 'Open a file with the editor'),
+        claim('config', 'covered', 'Credits'),
+        claim('limits', 'missing', ''),
+      ],
+      README,
+    )
+    expect(topics[1]).toMatchObject({ id: 'usage', state: 'covered', heading: 'Getting started', from: 9, to: 16 })
+    expect(topics[2]).toMatchObject({ id: 'config', state: 'missing', from: 0 })
+    expect(topics[3]).toMatchObject({ id: 'limits', state: 'partly', heading: 'Limits' })
+    const partly = applyReworkReplies(match, [claim('config', 'partly', 'Thanks to all who helped')], README)
+    expect(partly[2]).toMatchObject({ state: 'partly', heading: 'Credits', detail: 'Names the maximum.' })
+  })
+
+  test('lists the sections that match no topic', async () => {
+    const match = matchTopics(reworkBrief(), README)
+    const topics = applyReworkReplies(match, [{ id: 'usage', state: 'covered', evidence: 'Open a file with the editor', detail: '' }], README)
+    const result = buildRework('abc', README, topics)
+    expect(result.sections.map(one => [one.heading, one.topics])).toEqual([
+      ['Tool', []],
+      ['Install', ['install']],
+      ['Getting started', ['usage']],
+      ['Limits', ['limits']],
+      ['Credits', []],
+    ])
+  })
+
+  test('sets the statuses from the result and keeps a skipped topic skipped', async () => {
+    const brief = reworkBrief()
+    const topics = applyReworkReplies(matchTopics(brief, README), [], README)
+    const result = buildRework('abc', README, topics)
+    const statuses = statusesFromRework(setSkipped(initStatuses(brief), 'config', true), result)
+    expect(statuses.map(one => one.state)).toEqual(['covered', 'open', 'open', 'partly'])
+    expect(statuses[2]!.skipped).toBe(true)
+  })
+
+  test('asks about a topic that is partly covered, in rework only', async () => {
+    const brief = reworkBrief()
+    const statuses = initStatuses(brief).map(one => ({ ...one, state: one.id === 'install' ? ('covered' as const) : ('partly' as const) }))
+    expect(nextQuestion(brief, statuses, [])).toBeUndefined()
+    expect(nextQuestion(brief, statuses, [], true)?.topicId).toBe('usage')
+    expect(nextQuestion(brief, statuses, ['usage'], true)?.topicId).toBe('config')
+  })
+
+  test('names the topics of a section after its heading', async () => {
+    const brief = reworkBrief()
+    const topics = applyReworkReplies(matchTopics(brief, README), [{ id: 'usage', state: 'covered', evidence: 'Open a file with the editor', detail: '' }], README)
+    const result = buildRework('abc', README, topics)
+    expect(labelsFor(result, brief, README)).toEqual([
+      { line: 5, text: 'Covers: Install' },
+      { line: 9, text: 'Covers: Usage' },
+      { line: 17, text: 'Covers in part: Limits' },
+    ])
+    expect(labelsFor(undefined, brief, README)).toEqual([])
+  })
+
+  test('checks the shape of a result that comes from a file', async () => {
+    const brief = reworkBrief()
+    const result = buildRework('abc', README, matchTopics(brief, README).topics)
+    expect(isReworkShape(JSON.parse(JSON.stringify(result)), brief)).toBe(true)
+    expect(isReworkShape({ ...result, topics: [{ ...result.topics[0], id: 'other' }] }, brief)).toBe(false)
+    expect(isReworkShape({ ...result, sections: [{ heading: 1 }] }, brief)).toBe(false)
+    expect(isReworkShape(null, brief)).toBe(false)
+  })
+
+  test('keeps the newest results and drops the oldest', async () => {
+    const cache = new ReworkCache(2)
+    const one = { hash: '1', topics: [], sections: [] }
+    cache.set('a', one)
+    cache.set('b', { ...one, hash: '2' })
+    cache.get('a')
+    cache.set('c', { ...one, hash: '3' })
+    expect(cache.get('a')).toBeUndefined()
+    expect(cache.get('b')?.hash).toBe('2')
+    expect(cache.get('c')?.hash).toBe('3')
   })
 })

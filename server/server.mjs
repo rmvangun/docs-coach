@@ -77,7 +77,11 @@ var proseOf = (text) => {
 // lib/links.ts
 var LINK_WORDS = 6;
 var LINK_MAX = 5;
-var TRIED_MAX = 200;
+var DISMISSED_MAX = 200;
+var linkedNames = (text, dismissed, offered = []) => {
+  const names = [...text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map((one) => one[1] ?? "");
+  return [.../* @__PURE__ */ new Set([...names, ...dismissed, ...offered])].slice(-DISMISSED_MAX);
+};
 var isUrl = (url) => /^https?:\/\/[^\s()<>]+$/.test(url);
 var isLocalPath = (path3) => /^[\w.@-][\w./@-]*$/.test(path3) && !path3.split("/").includes("..") && !path3.includes("//");
 var isAnchor = (url) => /^#[a-z0-9][a-z0-9-]*$/.test(url);
@@ -382,7 +386,7 @@ var startDraft = (abs, brief, fileText, kept) => {
     brief,
     statuses: markHeadings(initStatuses(brief, base?.statuses ?? []), brief, text),
     skippedQuestions: base?.skippedQuestions ?? [],
-    tried: base?.tried ?? [],
+    dismissed: base?.dismissed ?? [],
     scaffolds: base?.scaffolds ?? []
   };
 };
@@ -433,7 +437,7 @@ var draftFile = (dir, abs) => path.join(dir, "docs", `${draftName(abs)}.json`);
 var isDraft = (value) => {
   if (typeof value !== "object" || value === null) return false;
   const draft = value;
-  return typeof draft.abs === "string" && typeof draft.baseHash === "string" && typeof draft.text === "string" && Array.isArray(draft.statuses) && Array.isArray(draft.skippedQuestions) && Array.isArray(draft.tried);
+  return typeof draft.abs === "string" && typeof draft.baseHash === "string" && typeof draft.text === "string" && Array.isArray(draft.statuses) && Array.isArray(draft.skippedQuestions);
 };
 var readDraft = (dir, abs, fileText) => {
   try {
@@ -548,7 +552,8 @@ var openDoc = (request) => {
     rework: void 0,
     words: [],
     isScanning: false,
-    isRescan: false
+    isRescan: false,
+    offered: []
   };
   if (old !== void 0 && old.draft.baseHash !== draft.baseHash) doc.lastChecked = "";
   doc.isRework = isRework(fileText ?? "");
@@ -619,10 +624,7 @@ var checkCoverage = async (doc) => {
     if (doc.draft.text !== doc.lastChecked) scheduleCoverage(doc);
   }
 };
-var linkedNames = (doc) => {
-  const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map((one) => one[1] ?? "");
-  return [.../* @__PURE__ */ new Set([...names, ...doc.draft.tried])].slice(-TRIED_MAX);
-};
+var offeredOf = (body) => Array.isArray(body.offered) ? body.offered.filter(isString).slice(0, 200) : [];
 var review = async (doc, body) => {
   const now = Date.now();
   if (!doc.gate.canAsk(now)) return false;
@@ -637,7 +639,7 @@ var review = async (doc, body) => {
           brief: doc.brief,
           paragraph: body.paragraph,
           before: body.before,
-          linked: linkedNames(doc),
+          linked: linkedNames(doc.draft.text, doc.draft.dismissed, body.offered),
           headings: headingsOf(doc.draft.text),
           wantNotes: body.visible < MAX_VISIBLE,
           checkClaims: !(doc.draft.scaffolds ?? []).some((one) => one.includes(body.paragraph.trim()))
@@ -645,8 +647,6 @@ var review = async (doc, body) => {
         WAIT_MODEL_MS
       );
       if (answer.ok && answer.kind === "review") {
-        doc.draft.tried = [...doc.draft.tried, ...answer.links.map((one) => one.text)].slice(-TRIED_MAX);
-        persist(doc);
         send(doc, "review", { paragraph: body.paragraph, notes: answer.notes, links: answer.links });
       } else {
         send(doc, "problem", { what: "review", error: answer.ok ? "The answer is not valid." : answer.error });
@@ -659,7 +659,8 @@ var review = async (doc, body) => {
   })();
   return true;
 };
-var scanLinks = async (doc) => {
+var scanLinks = async (doc, offered) => {
+  doc.offered = offered;
   if (doc.isScanning) {
     doc.isRescan = true;
     return;
@@ -673,7 +674,7 @@ var scanLinks = async (doc) => {
         abs: doc.abs,
         brief: doc.brief,
         text: doc.draft.text,
-        linked: linkedNames(doc),
+        linked: linkedNames(doc.draft.text, doc.draft.dismissed, doc.offered),
         headings: headingsOf(doc.draft.text)
       },
       WAIT_MODEL_MS
@@ -686,7 +687,7 @@ var scanLinks = async (doc) => {
     doc.isScanning = false;
     if (doc.isRescan) {
       doc.isRescan = false;
-      void scanLinks(doc);
+      void scanLinks(doc, doc.offered);
     }
   }
 };
@@ -898,16 +899,16 @@ var handle = async (req, res) => {
     if (!isString(body.paragraph) || !isString(body.before) || typeof body.visible !== "number") {
       return deny(400, "paragraph, before, and visible are required.");
     }
-    const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible });
+    const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible, offered: offeredOf(body) });
     return json(res, 200, { ok: true, isAccepted });
   }
   if (url.pathname === "/api/links") {
-    void scanLinks(doc);
+    void scanLinks(doc, offeredOf(body));
     return json(res, 200, { ok: true });
   }
-  if (url.pathname === "/api/tried") {
+  if (url.pathname === "/api/dismissed") {
     if (!Array.isArray(body.names) || !body.names.every(isString)) return deny(400, "names are required.");
-    doc.draft.tried = [.../* @__PURE__ */ new Set([...doc.draft.tried, ...body.names])].slice(-TRIED_MAX);
+    doc.draft.dismissed = [.../* @__PURE__ */ new Set([...doc.draft.dismissed, ...body.names])].slice(-DISMISSED_MAX);
     persist(doc);
     return json(res, 200, { ok: true });
   }

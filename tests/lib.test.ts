@@ -5,7 +5,7 @@ import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
 import { Tracker, isBreakChange } from '../lib/tracker'
 import { startDraft } from '../lib/draft'
-import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, pickLinks, placeLinks, readLinks, LINK_SHOWN_MAX } from '../lib/links'
+import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, linkedNames, pickLinks, placeLinks, readLinks, LINK_SHOWN_MAX } from '../lib/links'
 import { leadInFor } from '../lib/leadin'
 import { NoteGate, addNote, dismissNote, makeNote, noteProblem, rephraseProblem, stepNotes } from '../lib/notes'
 import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
@@ -204,6 +204,16 @@ describe('draft', () => {
       ['open', '', false],
       ['open', '', false],
     ])
+  })
+
+  test('keeps the dismissed names, and drops the old tried list so a lost suggestion can return', async () => {
+    const old = { ...kept(), dismissed: ['Plex'], tried: ['Plex', 'Home Assistant'] }
+    const draft = startDraft('/work/README.md', brief, before, old)
+    expect(draft.dismissed).toEqual(['Plex'])
+    expect('tried' in draft).toBe(false)
+    const legacy = { ...kept(), tried: ['Plex', 'Home Assistant'] } as unknown as ReturnType<typeof kept>
+    delete (legacy as { dismissed?: string[] }).dismissed
+    expect(startDraft('/work/README.md', brief, before, legacy).dismissed).toEqual([])
   })
 
   test('starts again from the file when the file is gone', async () => {
@@ -1107,6 +1117,17 @@ describe('links over a whole draft', () => {
     const tried = before.map(one => one.text)
     const after = await pickLinks(draft, known, [], tried, LINK_SHOWN_MAX, yes)
     expect(after.map(one => one.text).sort()).toEqual(NAMES.filter(one => !tried.includes(one)).sort())
+  })
+
+  test('a name that only showed is not left out after a reload; a dismissed or linked name is', async () => {
+    const text = 'We use [Plex](https://x.test) and Home Assistant and Jellyfin.'
+    // After a reload the page offers nothing yet, so only the dismissed and linked names stay out.
+    expect(linkedNames(text, ['Jellyfin']).sort()).toEqual(['Jellyfin', 'Plex'])
+    // In one page load the names that show now stay out too.
+    expect(linkedNames(text, ['Jellyfin'], ['Home Assistant']).sort()).toEqual(['Home Assistant', 'Jellyfin', 'Plex'])
+    const found = await pickLinks(text, known, [], linkedNames(text, ['Jellyfin']), LINK_SHOWN_MAX, yes)
+    expect(found.map(one => one.text)).not.toContain('Jellyfin')
+    expect(found.map(one => one.text)).not.toContain('Plex')
   })
 
   test('a name waits while the caret is in its paragraph, and goes at the first mention', () => {

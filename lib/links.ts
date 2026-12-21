@@ -11,9 +11,16 @@ export const LINK_MAX = 5
 // `LINK_MAX`; the pass over a whole draft may add more.
 export const LINK_SHOWN_MAX = 40
 
-// The most names that the draft remembers as offered. It is well above the
-// number of ghosts that one pass shows, so a skipped link is not offered again.
-export const TRIED_MAX = 200
+// The most dismissed names that the draft remembers. It is well above the
+// number of ghosts that one pass shows.
+export const DISMISSED_MAX = 200
+
+// The names that the coach must not offer: names already linked in `text`,
+// names that the person dismissed, and names that the page shows now.
+export const linkedNames = (text: string, dismissed: string[], offered: string[] = []): string[] => {
+  const names = [...text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map(one => one[1] ?? '')
+  return [...new Set([...names, ...dismissed, ...offered])].slice(-DISMISSED_MAX)
+}
 
 export const isUrl = (url: string): boolean => /^https?:\/\/[^\s()<>]+$/.test(url)
 

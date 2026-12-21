@@ -18,18 +18,28 @@
 
 ## Guardrails
 
-- The plugin MUST NOT write text into the draft, except on the accept key
-  and for a checked link. The accept key adds a section header, a block
-  of code, or a Mermaid diagram, as one change that one undo removes. The
-  code is a verbatim part of a repository file. Each label of the diagram
-  is a part of a repository file.
-  A note can offer a fix and MUST NOT apply it.
-- The editor MAY turn the person's own words into a Markdown link with no
-  key. The hooks module MUST check the link first: a URL must answer with
-  a 2xx status, and a file must exist in the folder of the doc. The link
-  adds markup only, never words, and one undo removes it.
+- The plugin MUST NOT write text into the draft, except on the accept key.
+  Each accept is one change that one undo removes, and the person MUST
+  have seen the change first as a ghost. The accept key MAY apply:
+  - a section header, a block of code, or a Mermaid diagram. The code is
+    a verbatim part of a repository file. Each label of the diagram is a
+    part of a repository file.
+  - a rephrase of one long or run-on sentence. It replaces that sentence
+    only.
+  - a suggested link. It adds markup only, never words. The hooks module
+    MUST check the link before the editor shows it: a URL must answer
+    with a 2xx status, and a file must exist in the folder of the doc.
+  - a fix for one flagged word or phrase. The local spell checker or the
+    local grammar checker gives the suggestion, and the tooltip of the
+    flag shows it. A click on the suggestion or the accept key replaces
+    that word or phrase only. The model gives no word of it.
+- A note names a problem and MUST NOT give replacement words. Only the
+  rephrase of a long or run-on sentence carries words, and only the accept
+  key applies it.
 - The edit filter in `lib/rules.ts` MUST refuse paste, drop, and any
-  change that is not typing, deleting, undo, redo, or a line break.
+  change that is not typing, deleting, undo, redo, or a line break. It
+  MUST allow the accept-key changes above, and only when they match the
+  ghost that the person saw.
 - A note is 160 characters or fewer. A note quotes 6 or fewer consecutive
   words of the draft. At most 2 notes show. A note waits until the person
   leaves the paragraph, and it goes when the person edits its sentence.

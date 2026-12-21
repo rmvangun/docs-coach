@@ -4,11 +4,12 @@ import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidB
 import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
 import { startDraft } from '../lib/draft'
-import { firstFree, isLinkMarkupOnly, isLinkable, linkEdits, readLinks } from '../lib/links'
-import { NoteGate, addNote, dismissNote, makeNote, noteProblem, stepNotes } from '../lib/notes'
+import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, readLinks } from '../lib/links'
+import { leadInFor } from '../lib/leadin'
+import { NoteGate, addNote, dismissNote, makeNote, noteProblem, rephraseProblem, stepNotes } from '../lib/notes'
 import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
 import { nextQuestion } from '../lib/questions'
-import { classifyEdit } from '../lib/rules'
+import { classifyEdit, type Offered } from '../lib/rules'
 import { offerFor, offerText } from '../lib/scaffold'
 import { readTemplate } from '../lib/template'
 import { longestSharedRun, paragraphAt, proseOf, sentenceAround, SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
@@ -284,29 +285,101 @@ describe('notes', () => {
     expect(dismissNote(board, 'b').map(one => one.id)).toEqual(['c'])
   })
 
-  test('the gate gives one request at a time, with a gap, a cap, and no room check', async () => {
+  test('the gate gives one request at a time, with a gap and a cap', async () => {
     const gate = new NoteGate({ minGapMs: 1000, windowMs: 10_000, maxPerWindow: 2 })
-    expect(gate.canAsk(0, 0)).toBe(true)
+    expect(gate.canAsk(0)).toBe(true)
     gate.start(0)
-    expect(gate.canAsk(5000, 0)).toBe(false)
+    expect(gate.canAsk(5000)).toBe(false)
     gate.finish()
-    expect(gate.canAsk(500, 0)).toBe(false)
-    expect(gate.canAsk(1500, 2)).toBe(false)
-    expect(gate.canAsk(1500, 1)).toBe(true)
+    expect(gate.canAsk(500)).toBe(false)
+    expect(gate.canAsk(1500)).toBe(true)
     gate.start(1500)
     gate.finish()
-    expect(gate.canAsk(3000, 0)).toBe(false)
-    expect(gate.canAsk(11_000, 0)).toBe(true)
+    expect(gate.canAsk(3000)).toBe(false)
+    expect(gate.canAsk(11_000)).toBe(true)
   })
 
   test('reads a review reply, and a bad reply gives nothing', async () => {
-    const good = parseReview('{"note": {"text": "Which file?", "quote": "each file"}, "links": [{"text": "Node.js", "url": "https://nodejs.org"}]}')
-    expect(good.note?.quote).toBe('each file')
+    const good = parseReview(
+      '{"notes": [{"kind": "long", "text": "This sentence has two ideas.", "quote": "each file"}], "links": [{"text": "Node.js", "url": "https://nodejs.org"}]}',
+    )
+    expect(good.notes).toHaveLength(1)
+    expect(good.notes[0]?.quote).toBe('each file')
+    expect(good.notes[0]?.kind).toBe('long')
     expect(good.links).toEqual([{ text: 'Node.js', url: 'https://nodejs.org' }])
-    expect(parseReview('no').note).toBeNull()
-    expect(parseReview('{"note": null, "links": [{"text": "a", "url": "javascript:x"}]}')).toEqual({ note: null, links: [] })
+    expect(parseReview('no')).toEqual({ notes: [], links: [] })
+    expect(parseReview('{"notes": [], "links": [{"text": "a", "url": "javascript:x"}]}')).toEqual({ notes: [], links: [] })
+  })
+
+  test('a review reply holds at most two notes', async () => {
+    const note = (text: string) => `{"kind": "word", "text": "${text}", "quote": "each file"}`
+    expect(parseReview(`{"notes": [${note('a')}, ${note('b')}, ${note('c')}], "links": []}`).notes).toHaveLength(2)
   })
 })
+
+describe('rephrase', () => {
+  const sentence =
+    'The editor sends the draft to the server and the server saves it to a file and then the hooks module reads the file and checks it for gaps.'
+  const doc = `Intro line.\n\n${sentence} Next sentence.`
+  const short = 'The editor sends the draft to the server, which saves it to a file. The hooks module then reads the file and checks it for gaps.'
+
+  test('a long sentence takes a rephrase', async () => {
+    const note = makeNote('n1', { kind: 'long', text: 'This sentence has two ideas.', quote: 'sends the draft to the server', rephrase: short }, doc, doc.indexOf(sentence))
+    expect(typeof note).not.toBe('string')
+    if (typeof note === 'string') return
+    expect(note.rephrase).toBe(short)
+    expect(doc.slice(note.from, note.to)).toBe(sentence)
+  })
+
+  test('a word-choice note takes no rephrase', async () => {
+    const note = makeNote('n1', { kind: 'word', text: 'This word is vague.', quote: 'sends the draft to the server', rephrase: short }, doc, doc.indexOf(sentence))
+    expect(typeof note !== 'string' && note.rephrase === undefined).toBe(true)
+  })
+
+  test('a rephrase is refused when it is not safe', async () => {
+    expect(rephraseProblem(short, sentence)).toBeUndefined()
+    expect(rephraseProblem('', sentence)).toBeDefined()
+    expect(rephraseProblem(sentence, sentence)).toBeDefined()
+    expect(rephraseProblem(`${short}\n\nAnother paragraph.`, sentence)).toBeDefined()
+    expect(rephraseProblem(`${short} See [it](https://example.com).`, sentence)).toBeDefined()
+    expect(rephraseProblem(short + ' '.repeat(2) + short, sentence)).toBeDefined()
+    expect(rephraseProblem('Short one.', 'A short sentence.')).toBeDefined()
+  })
+
+  test('the rules allow the offered rephrase and nothing else', async () => {
+    const before = doc
+    const from = doc.indexOf(sentence)
+    const to = from + sentence.length
+    const offered: Offered = { kind: 'rephrase', from, to, text: short }
+    const info = (insert: string, at = from) => ({ before, event: 'input.rephrase', mark: 'rephrase' as const, edits: [{ from: at, to: at + sentence.length, insert }] })
+    expect(classifyEdit(info(short), offered).isAllowed).toBe(true)
+    expect(classifyEdit(info(`${short} Extra words.`), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info(short, from + 1), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info(short), undefined).isAllowed).toBe(false)
+    expect(classifyEdit(info(short), { kind: 'scaffold', text: short }).isAllowed).toBe(false)
+  })
+})
+
+describe('fix of a flagged word', () => {
+  const before = 'The writer wrote thsi draft.'
+  const from = before.indexOf('thsi')
+  const offered: Offered = { kind: 'fix', from, to: from + 4, text: 'this' }
+  const info = (insert: string, at = from) => ({ before, event: 'input.fix', mark: 'fix' as const, edits: [{ from: at, to: at + 4, insert }] })
+
+  test('the rules allow the offered fix and nothing else', () => {
+    expect(classifyEdit(info('this'), offered).isAllowed).toBe(true)
+    expect(classifyEdit(info('thus'), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info('this', from + 1), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info('this'), undefined).isAllowed).toBe(false)
+    expect(classifyEdit(info('this'), { kind: 'scaffold', text: 'this' }).isAllowed).toBe(false)
+  })
+
+  test('the rules refuse a fix that holds a line break', () => {
+    expect(classifyEdit(info('a\nb'), { ...offered, text: 'a\nb' }).isAllowed).toBe(false)
+  })
+})
+
+const scaffold = (text: string): Offered => ({ kind: 'scaffold', text })
 
 describe('edit rules', () => {
   const base = { before: 'Some text', edits: [{ from: 9, to: 9, insert: 'a' }] }
@@ -347,20 +420,23 @@ describe('edit rules', () => {
   test('the scaffold must equal the offered block and go at the end', async () => {
     const info = { before: 'Text', event: 'input.scaffold', mark: 'scaffold' as const }
     const at = (from: number, insert: string) => ({ ...info, edits: [{ from, to: from, insert }] })
-    expect(classifyEdit(at(4, '\n\n## A\n'), '\n\n## A\n').isAllowed).toBe(true)
-    expect(classifyEdit(at(4, '\n\n## B\n'), '\n\n## A\n').isAllowed).toBe(false)
-    expect(classifyEdit(at(2, '\n\n## A\n'), '\n\n## A\n').isAllowed).toBe(false)
+    expect(classifyEdit(at(4, '\n\n## A\n'), scaffold('\n\n## A\n')).isAllowed).toBe(true)
+    expect(classifyEdit(at(4, '\n\n## B\n'), scaffold('\n\n## A\n')).isAllowed).toBe(false)
+    expect(classifyEdit(at(2, '\n\n## A\n'), scaffold('\n\n## A\n')).isAllowed).toBe(false)
     expect(classifyEdit(at(4, '\n\n## A\n'), undefined).isAllowed).toBe(false)
   })
 
   test('a link adds the two markers around the person\'s words', async () => {
     const before = 'We use Node.js to run it.'
     const edits = linkEdits(7, 14, 'https://nodejs.org')
-    expect(classifyEdit({ before, event: undefined, mark: 'link', edits }, undefined).isAllowed).toBe(true)
+    const offered: Offered = { kind: 'link', from: 7, to: 14, url: 'https://nodejs.org' }
+    expect(classifyEdit({ before, event: undefined, mark: 'link', edits }, offered).isAllowed).toBe(true)
+    expect(classifyEdit({ before, event: undefined, mark: 'link', edits }, undefined).isAllowed).toBe(false)
+    expect(classifyEdit({ before, event: undefined, mark: 'link', edits }, { ...offered, url: 'https://example.com' }).isAllowed).toBe(false)
     const extra = [{ ...edits[0]!, insert: '[Node' }, edits[1]!]
-    expect(classifyEdit({ before, event: undefined, mark: 'link', edits: extra }, undefined).isAllowed).toBe(false)
+    expect(classifyEdit({ before, event: undefined, mark: 'link', edits: extra }, offered).isAllowed).toBe(false)
     const words = [edits[0]!, { ...edits[1]!, insert: '](https://nodejs.org) and more words' }]
-    expect(classifyEdit({ before, event: undefined, mark: 'link', edits: words }, undefined).isAllowed).toBe(false)
+    expect(classifyEdit({ before, event: undefined, mark: 'link', edits: words }, offered).isAllowed).toBe(false)
   })
 })
 
@@ -590,8 +666,8 @@ describe('diagram scaffold', () => {
   test('the edit filter allows the exact offered text and nothing else', async () => {
     const offered = offerText(offerFor(topic, 'Text')!, 'Text')
     const info = (insert: string) => ({ before: 'Text', event: 'input.scaffold', mark: 'scaffold' as const, edits: [{ from: 4, to: 4, insert }] })
-    expect(classifyEdit(info(offered), offered).isAllowed).toBe(true)
-    expect(classifyEdit(info(offered.replace('A --> B', 'A --> C')), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info(offered), scaffold(offered)).isAllowed).toBe(true)
+    expect(classifyEdit(info(offered.replace('A --> B', 'A --> C')), scaffold(offered)).isAllowed).toBe(false)
   })
 
   test('reads the labels of a flow diagram and a sequence diagram', async () => {
@@ -611,5 +687,113 @@ describe('diagram scaffold', () => {
     const inserted = `\n\n${block}`
     expect(withoutScaffolds(`Design:${inserted}`, [inserted])).not.toContain('A --> B')
     expect(withoutScaffolds(`Design:${inserted}`, [])).toContain('A --> B')
+  })
+})
+
+describe('link suggestions', () => {
+  test('makes the slug of a heading and lists the headings outside code', async () => {
+    expect(headingSlug('The spool bridge')).toBe('the-spool-bridge')
+    const doc = '# Title\n\n## The spool bridge\n\n```\n## Not a heading\n```\n\n### Edit rules\n'
+    expect(headingsOf(doc).map(one => one.slug)).toEqual(['title', 'the-spool-bridge', 'edit-rules'])
+  })
+
+  test('matches the words of the paragraph to the known links', async () => {
+    const known = [
+      { text: 'Node.js', url: 'https://nodejs.org' },
+      { text: 'Rust', url: 'https://www.rust-lang.org' },
+    ]
+    expect(knownLinks('We run it on Node.js and Go.', known)).toEqual([known[0]])
+    expect(knownLinks('We run it on [Node.js](https://nodejs.org).', known)).toEqual([])
+  })
+
+  test('reads a link to an anchor', async () => {
+    expect(readLinks([{ text: 'the spool bridge', url: '#the-spool-bridge' }])).toEqual([{ text: 'the spool bridge', url: '#the-spool-bridge' }])
+  })
+
+  test('a brief may list URLs that the research found', async () => {
+    const good = parseBrief({ ...BRIEF, links: [{ text: 'Node.js', url: 'https://nodejs.org' }] })
+    expect(good.isValid && good.brief.links).toEqual([{ text: 'Node.js', url: 'https://nodejs.org' }])
+    expect(parseBrief({ ...BRIEF, links: [{ text: 'Bad', url: 'javascript:x' }] }).isValid).toBe(false)
+  })
+})
+
+describe('questions after a partial answer', () => {
+  test('a topic that is partly covered no longer holds the question', async () => {
+    const brief = parsed()
+    const statuses = initStatuses(brief).map(one => (one.id === 'install' ? { ...one, state: 'partly' as const } : one))
+    expect(nextQuestion(brief, statuses, [])?.topicId).not.toBe('install')
+  })
+})
+
+describe('lead-in blocks', () => {
+  const brief = {
+    topics: [
+      { id: 'install', title: 'Install', source: 'README.md', level: 'required' as const, facts: ['Install the plugin from the marketplace.'], code: { lang: 'bash', text: 'claude plugin install docs-coach' } },
+      { id: 'use', title: 'Use', source: 'README.md', level: 'suggested' as const, facts: [], code: { lang: 'bash', text: 'claude --plugin-dir .' } },
+      { id: 'design', title: 'Design', source: 'src/index.ts', level: 'required' as const, facts: [], mermaid: 'flowchart TD\n  A --> B' },
+    ],
+  }
+  const none = new Set<string>()
+
+  test('a colon offers the code of the matching topic under the paragraph', async () => {
+    const doc = 'To install the plugin, run:'
+    const lead = leadInFor(brief, none, doc, doc.length)
+    expect(lead?.topicId).toBe('install')
+    expect(lead?.block).toBe('```bash\nclaude plugin install docs-coach\n```')
+    expect(lead?.at).toBe(doc.length)
+    expect(lead?.insert).toBe('\n\n```bash\nclaude plugin install docs-coach\n```\n')
+  })
+
+  test('the blank line that the person typed stays and the block goes under it', async () => {
+    const doc = 'To install the plugin, run:\n\n'
+    const lead = leadInFor(brief, none, doc, doc.length)
+    expect(lead?.at).toBe(doc.length)
+    expect(lead?.insert).toBe('```bash\nclaude plugin install docs-coach\n```\n')
+  })
+
+  test('a block before a heading keeps a blank line after it', async () => {
+    const doc = 'To install the plugin, run:\n\n## Use'
+    const lead = leadInFor(brief, none, doc, 0)
+    expect(lead?.at).toBe(doc.indexOf('## Use'))
+    expect(lead?.insert.endsWith('```\n\n')).toBe(true)
+  })
+
+  test('a comma or a phrase such as "run" counts once the caret has left the paragraph', async () => {
+    const doc = 'To install the plugin,'
+    expect(leadInFor(brief, none, doc, doc.length)).toBeUndefined()
+    expect(leadInFor(brief, none, doc + '\n\n', doc.length + 2)?.topicId).toBe('install')
+    const run = 'To install the plugin, run\n\n'
+    expect(leadInFor(brief, none, run, run.length)?.topicId).toBe('install')
+  })
+
+  test('a diagram cue picks the diagram', async () => {
+    const doc = 'The flow of the design looks like this:'
+    const lead = leadInFor(brief, none, doc, doc.length)
+    expect(lead?.kind).toBe('mermaid')
+    expect(lead?.block).toBe('```mermaid\nflowchart TD\n  A --> B\n```')
+  })
+
+  test('offers nothing when the words match no topic, or match two the same', async () => {
+    expect(leadInFor(brief, none, 'Here is the weather today:', 26)).toBeUndefined()
+    const twins = { topics: [brief.topics[0]!, { ...brief.topics[0]!, id: 'install2' }] }
+    expect(leadInFor(twins, none, 'To install the plugin, run:', 27)).toBeUndefined()
+  })
+
+  test('offers nothing for a skipped topic, a block that is in the draft, or a paragraph with text after it', async () => {
+    expect(leadInFor(brief, new Set(['install']), 'To install the plugin, run:', 27)).toBeUndefined()
+    expect(leadInFor(brief, none, 'To install the plugin, run:\n\nclaude plugin install docs-coach', 0)).toBeUndefined()
+    expect(leadInFor(brief, none, 'To install the plugin, run:\n\n```bash\nmy own command\n```\n', 0)).toBeUndefined()
+    expect(leadInFor(brief, none, 'To install the plugin, run:\n\nThen wait.', 0)).toBeUndefined()
+  })
+
+  test('the edit rules take the offered block at its place and nothing else', async () => {
+    const before = 'To install the plugin, run:'
+    const text = '\n\n```bash\nx\n```\n'
+    const offered: Offered = { kind: 'leadin', at: before.length, text }
+    const edit = (from: number, insert: string) => ({ event: 'input.leadin', mark: 'leadin' as const, before, edits: [{ from, to: from, insert }] })
+    expect(classifyEdit(edit(before.length, text), offered).isAllowed).toBe(true)
+    expect(classifyEdit(edit(before.length, text + 'rm -rf /'), offered).isAllowed).toBe(false)
+    expect(classifyEdit(edit(0, text), offered).isAllowed).toBe(false)
+    expect(classifyEdit(edit(before.length, text), undefined).isAllowed).toBe(false)
   })
 })

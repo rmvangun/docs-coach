@@ -16,9 +16,10 @@ export const questionFor = (topic: Topic): Question => ({
 // Gives the question to show now, or undefined when none is left.
 // Required topics come before suggested ones, each in the order of the
 // brief. When the brief has a template, all topics follow the order of the
-// template instead. A topic that the person skipped, a topic that is
-// covered, and a topic that the check flagged (the person did answer it)
-// have no question. `skippedQuestions` holds the ids that the person
+// template instead. A topic that the person skipped, a topic that the
+// draft covers or covers in part, and a topic that the check flagged (the
+// person did answer it) have no question. The coverage column still names
+// what a partly covered topic lacks. `skippedQuestions` holds the ids that the person
 // skipped.
 export const nextQuestion = (
   brief: Brief,
@@ -31,7 +32,7 @@ export const nextQuestion = (
   for (const topic of order) {
     const status = statuses.find(one => one.id === topic.id)
     if (status === undefined || status.skipped) continue
-    if (status.state === 'covered' || status.state === 'check') continue
+    if (status.state === 'covered' || status.state === 'partly' || status.state === 'check') continue
     if (skippedQuestions.includes(topic.id)) continue
     return questionFor(topic)
   }

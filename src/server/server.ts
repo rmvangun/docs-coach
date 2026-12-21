@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url'
 import { parseBrief } from '../../lib/brief'
 import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
 import { startDraft, type Draft } from '../../lib/draft'
-import { GATE, NoteGate } from '../../lib/notes'
+import { headingsOf } from '../../lib/links'
+import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
 import { proseOf, withoutScaffolds } from '../../lib/text'
@@ -35,6 +36,8 @@ const CHUNKS = new Map([
 const BODY_MAX = 3_000_000
 const COVER_PAUSE_MS = 3000
 const COVER_GAP_MS = 8000
+const COVER_URGENT_MS = 1000
+const COVER_URGENT_GAP_MS = 3000
 const COVER_MIN_CHARS = 20
 const WAIT_MODEL_MS = 70_000
 const WAIT_SAVE_MS = 15_000
@@ -162,9 +165,13 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 
 // ---- coverage -----------------------------------------------------------
 
-const scheduleCoverage = (doc: Doc): void => {
+// `isUrgent` is for a new paragraph: the person is about to write about the
+// next topic, so the check runs after a shorter pause.
+const scheduleCoverage = (doc: Doc, isUrgent = false): void => {
   if (doc.coverTimer !== undefined) clearTimeout(doc.coverTimer)
-  const wait = Math.max(COVER_PAUSE_MS, doc.lastCheckAt + COVER_GAP_MS - Date.now())
+  const pause = isUrgent ? COVER_URGENT_MS : COVER_PAUSE_MS
+  const gap = isUrgent ? COVER_URGENT_GAP_MS : COVER_GAP_MS
+  const wait = Math.max(pause, doc.lastCheckAt + gap - Date.now())
   doc.coverTimer = setTimeout(() => void checkCoverage(doc), wait)
 }
 
@@ -211,7 +218,7 @@ type ReviewBody = { paragraph: string; before: string; visible: number }
 
 const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
   const now = Date.now()
-  if (!doc.gate.canAsk(now, body.visible)) return false
+  if (!doc.gate.canAsk(now)) return false
   doc.gate.start(now)
   void (async () => {
     try {
@@ -224,13 +231,15 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
           paragraph: body.paragraph,
           before: body.before,
           linked: linkedNames(doc),
+          headings: headingsOf(doc.draft.text),
+          wantNotes: body.visible < MAX_VISIBLE,
         },
         WAIT_MODEL_MS,
       )
       if (answer.ok && answer.kind === 'review') {
         doc.draft.tried = [...doc.draft.tried, ...answer.links.map(one => one.text)].slice(-60)
         persist(doc)
-        send(doc, 'review', { paragraph: body.paragraph, note: answer.note, links: answer.links })
+        send(doc, 'review', { paragraph: body.paragraph, notes: answer.notes, links: answer.links })
       } else {
         send(doc, 'problem', { what: 'review', error: answer.ok ? 'The answer is not valid.' : answer.error })
       }
@@ -381,7 +390,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     doc.draft.scaffolds = scaffolds as string[]
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text)
     persist(doc)
-    scheduleCoverage(doc)
+    scheduleCoverage(doc, body.urgent === true)
     return json(res, 200, { ok: true, statuses: doc.draft.statuses })
   }
   if (url.pathname === '/api/topic') {

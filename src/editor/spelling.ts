@@ -3,8 +3,9 @@
 // and the `dictionary-en` word list, so no text leaves the machine, and it
 // calls no model.
 //
-// It is display only. A diagnostic holds a message and no action: it never
-// changes the draft, and the person fixes the word by typing.
+// A diagnostic changes the draft only on a click of a suggestion in its
+// tooltip, or on the accept key while the tooltip is open. The suggestion
+// comes from the local checker and replaces the flagged word only.
 //
 // - A word that touches the caret is not checked while the editor has
 //   focus, so the underline does not flicker under the word that the person
@@ -16,13 +17,13 @@
 //   code of the topics.
 
 import { ensureSyntaxTree } from '@codemirror/language'
-import { linter, type Diagnostic } from '@codemirror/lint'
+import { linter } from '@codemirror/lint'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import nspell from 'nspell'
 
 import { importAsset } from './chunks'
-import { modelField } from './core'
+import { fixActions, modelField, type Fix, type FixDiagnostic } from './core'
 import type { Brief } from '../../lib/types'
 
 export type Checker = { correct: (word: string) => boolean; suggest: (word: string) => string[] }
@@ -141,33 +142,29 @@ export const findMisspellings = (
 
 const MAX_SUGGESTIONS = 3
 
-// Gives one diagnostic for each misspelled word. A diagnostic has no
-// `actions`, so the editor offers no way to apply a fix.
+// Gives one diagnostic for each misspelled word. The tooltip shows one
+// button for each suggestion of the checker.
 export const diagnosticsFor = (
   state: EditorState,
   checker: Checker,
   options: { skip?: Span; known?: ReadonlySet<string> } = {},
-): Diagnostic[] =>
-  findMisspellings(state, checker, options).map(one => ({
-    from: one.from,
-    to: one.to,
-    severity: 'warning',
-    source: 'spelling',
-    markClass: 'cm-spell',
-    message: `"${one.word}" may be misspelled.`,
-    renderMessage: () => {
-      const box = document.createElement('div')
-      box.textContent = `"${one.word}" may be misspelled.`
-      const options = checker.suggest(one.word).slice(0, MAX_SUGGESTIONS)
-      if (options.length > 0) {
-        const hint = document.createElement('div')
-        hint.className = 'cm-spell-hint'
-        hint.textContent = `Maybe: ${options.join(', ')}`
-        box.append(hint)
-      }
-      return box
-    },
-  }))
+): FixDiagnostic[] =>
+  findMisspellings(state, checker, options).map(one => {
+    const fixes: Fix[] = checker
+      .suggest(one.word)
+      .slice(0, MAX_SUGGESTIONS)
+      .map(word => ({ label: word, insert: word }))
+    return {
+      from: one.from,
+      to: one.to,
+      severity: 'warning',
+      source: 'spelling',
+      markClass: 'cm-spell',
+      message: `"${one.word}" may be misspelled.`,
+      actions: fixActions(fixes),
+      fixes,
+    }
+  })
 
 // ---- the extension -------------------------------------------------------
 
@@ -200,7 +197,7 @@ const knownOf = (brief: Brief): Set<string> => {
 }
 
 export const spelling = linter(
-  async (view: EditorView): Promise<Diagnostic[]> => {
+  async (view: EditorView): Promise<FixDiagnostic[]> => {
     const ready = await checkerOf()
     if (ready === undefined) return []
     const state = view.state

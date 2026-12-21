@@ -84,9 +84,12 @@ describe('the diagnostics never change the draft', () => {
   const state = make(doc)
   const diagnostics = diagnosticsFor(state, checker)
 
-  test('there is one for the misspelling, with no action', () => {
+  test('there is one for the misspelling, with one button for each suggestion', () => {
     assert.equal(diagnostics.length, 1)
-    assert.equal(diagnostics[0]?.actions, undefined)
+    const fixes = diagnostics[0]?.fixes ?? []
+    assert.ok(fixes.length > 0 && fixes.length <= 3)
+    assert.deepEqual(diagnostics[0]?.actions?.map(one => one.name), fixes.map(one => one.label))
+    assert.ok(fixes.every(one => one.insert === one.label))
     assert.equal(diagnostics[0]?.source, 'spelling')
     assert.ok((diagnostics[0]?.message.length ?? 999) <= 160)
   })

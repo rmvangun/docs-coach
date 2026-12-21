@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 
 import { history, isolateHistory, undo, redo } from '@codemirror/commands'
 import { setDiagnostics } from '@codemirror/lint'
-import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
+import { EditorState, StateEffect, Transaction, type TransactionSpec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
 import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown'
@@ -40,7 +40,7 @@ import {
   setModel,
   type Model,
 } from '../src/editor/core'
-import { tabAction, tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
+import { hovered, setHovered, tabAction, tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
 import { makeNote } from '../lib/notes'
 import type { Rework } from '../lib/rework'
 import { SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
@@ -759,6 +759,41 @@ describe('tooltips of the marks', () => {
     markLinkShown(link.id)()
     assert.equal(tabAction(fake(h)), false)
     assert.equal(acceptSpec(h.state), undefined)
+  })
+
+  test('Tab presses the action of the tooltip at the mouse when the caret is elsewhere', () => {
+    const h = withLink()
+    apply(h, { effects: StateEffect.appendConfig.of(hovered), selection: { anchor: 0 } })
+    assert.equal(tabAction(fake(h)), false)
+    apply(h, { effects: setHovered.of({ pos: from + 3, side: 1 }) })
+    const release = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), true)
+    release()
+    assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+  })
+
+  test('Tab does not add a link at the mouse before its tooltip is open', () => {
+    const h = withLink()
+    apply(h, { effects: [StateEffect.appendConfig.of(hovered)], selection: { anchor: 0 } })
+    apply(h, { effects: setHovered.of({ pos: from + 3, side: 1 }) })
+    assert.equal(tabAction(fake(h)), false)
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('with both tooltips possible, Tab follows the tooltip at the mouse', () => {
+    const h = withLink()
+    const other = doc.indexOf('drafts')
+    const made = makeNote('n2', { kind: 'vague', text: 'This is vague.', quote: 'stores drafts in memory' }, doc, doc.indexOf('The server'))
+    apply(h, { effects: [StateEffect.appendConfig.of(hovered), addNoteEffect.of(made as Exclude<typeof made, string>)], selection: { anchor: from + 4 } })
+    apply(h, { effects: setHovered.of({ pos: other, side: 1 }) })
+    const release = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), false)
+    release()
+    assert.equal(h.state.doc.toString(), doc)
+    apply(h, { effects: setHovered.of(null) })
+    const again = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), true)
+    again()
   })
 
   test('a caret outside the words shows no tooltip and Tab has no target', () => {

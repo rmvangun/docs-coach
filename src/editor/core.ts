@@ -13,10 +13,10 @@
 // - The notes sit in the margin of the sentence they are about. An edit of
 //   that sentence removes the note. A note about a long sentence may come
 //   with a rephrase, which shows as a ghost block under the sentence.
-// - A link suggestion shows as the brackets and the URL around the
-//   person's own words. It adds markup and no words.
-// - When the person starts a new paragraph, the open question shows on the
-//   blank line. It is a display only and is never part of the text.
+// - A link suggestion is an underline on the person's own words. Its tooltip
+//   shows the URL. It adds markup and no words.
+// - The text holds only marks on the person's own words and the ghosts. The
+//   open question and the coverage show in the coach column.
 
 import { isolateHistory } from '@codemirror/commands'
 import { forEachDiagnostic, type Action, type Diagnostic } from '@codemirror/lint'
@@ -38,7 +38,7 @@ import { paragraphAt } from '../../lib/text'
 import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
-import { labelsFor, type Rework } from '../../lib/rework'
+import { type Rework } from '../../lib/rework'
 import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
@@ -61,6 +61,8 @@ export type Model = {
   skippedQuestions: string[]
   isRework?: boolean
   rework?: Rework
+  // The words of the word list of the repository.
+  words?: string[]
 }
 
 export const setModel = StateEffect.define<Model>()
@@ -392,7 +394,7 @@ export const linksField = StateField.define<LinkSuggestion[]>({
   provide: field =>
     EditorView.decorations.from(field, list =>
       Decoration.set(
-        list.map(one => Decoration.mark({ class: 'cm-link-ghost', attributes: { 'data-url': one.url, 'data-link': one.id } }).range(one.from, one.to)),
+        list.map(one => Decoration.mark({ class: 'cm-link-mark cm-look-suggest', attributes: { 'data-url': one.url, 'data-link': one.id } }).range(one.from, one.to)),
         true,
       ),
     ),
@@ -447,9 +449,27 @@ const fixOffered = (state: EditorState, id: string | undefined): Offered | undef
 
 // ---- the accept key ------------------------------------------------------
 
+// The links whose tooltip is open. The accept key applies a link only after
+// its tooltip has shown the URL.
+const shownLinks = new Map<string, number>()
+
+// Records that the tooltip of the link `id` is open. Gives the function that
+// records the close.
+export const markLinkShown = (id: string): (() => void) => {
+  shownLinks.set(id, (shownLinks.get(id) ?? 0) + 1)
+  return () => {
+    const left = (shownLinks.get(id) ?? 0) - 1
+    if (left > 0) shownLinks.set(id, left)
+    else shownLinks.delete(id)
+  }
+}
+
+export const isLinkShown = (id: string): boolean => shownLinks.has(id)
+
 // Gives the transaction that the accept key makes now, or undefined. The
 // ghost that the person clicked comes first. Then a rephrase of the paragraph
-// that holds the caret, then a link on the words that hold the caret, then
+// that holds the caret, then a link on the words that hold the caret (only
+// when its tooltip is open), then
 // the scaffold when the caret is at the end of the draft.
 export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
   const selected = state.field(ghostSelected)
@@ -472,8 +492,9 @@ export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
     const range = paragraphAt(doc, note.from)
     if (head >= range.start && head <= range.end) return rephraseSpec(note)
   }
-  const link = state.field(linksField).find(one => head >= one.from && head <= one.to)
-  if (link !== undefined) return linkSpec(link)
+  const { from: selFrom, to: selTo } = state.selection.main
+  const link = state.field(linksField).find(one => (head >= one.from && head <= one.to) || (selFrom !== selTo && selFrom < one.to && selTo > one.from))
+  if (link !== undefined && isLinkShown(link.id)) return linkSpec(link)
   const lead = leadInOf(state)
   if (lead !== undefined && isCaretNear(lead, head)) return leadInSpec(state)
   if (head === state.doc.length) return scaffoldSpec(state)
@@ -591,6 +612,14 @@ const deltasOf = (tr: Transaction): Delta[] => {
   return deltas
 }
 
+// The purpose of a mark sets its color and line. An error to fix is red and
+// wavy. A fact to check is amber and wavy. A recommendation that the accept
+// key applies is blue and dashed. A note about the writing is violet and dotted.
+export type Look = 'error' | 'check' | 'suggest' | 'note'
+
+export const lookOfNote = (note: Note): Look =>
+  note.refresh !== undefined || note.kind === 'claim' ? 'check' : note.rephrase !== undefined ? 'suggest' : 'note'
+
 export const notesField = StateField.define<Note[]>({
   create: () => [],
   update(notes, tr) {
@@ -606,7 +635,7 @@ export const notesField = StateField.define<Note[]>({
       Decoration.set(
         notes
           .filter(note => note.qTo > note.qFrom)
-          .map(note => Decoration.mark({ class: 'cm-note-quote', attributes: { 'data-note': note.id } }).range(note.qFrom, note.qTo)),
+          .map(note => Decoration.mark({ class: `cm-note-quote cm-look-${lookOfNote(note)}`, attributes: { 'data-note': note.id } }).range(note.qFrom, note.qTo)),
         true,
       ),
     ),
@@ -631,31 +660,7 @@ export const notesField = StateField.define<Note[]>({
   ],
 })
 
-// ---- the question on a new paragraph -------------------------------------
-
-class AskWidget extends WidgetType {
-  constructor(
-    readonly id: string,
-    readonly text: string,
-  ) {
-    super()
-  }
-
-  eq(other: AskWidget): boolean {
-    return other.id === this.id && other.text === this.text
-  }
-
-  toDOM(): HTMLElement {
-    const node = document.createElement('span')
-    node.className = 'cm-ask'
-    node.append(this.text)
-    return node
-  }
-
-  ignoreEvent(): boolean {
-    return true
-  }
-}
+// ---- a new paragraph ------------------------------------------------------
 
 // True when the caret is on a blank line that follows a blank line: the
 // person started a new paragraph.
@@ -664,52 +669,3 @@ export const isNewParagraph = (state: EditorState): boolean => {
   if (!empty || head < 2) return false
   return state.doc.lineAt(head).length === 0 && state.doc.sliceString(head - 2, head) === '\n\n'
 }
-
-export const askDecorations = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update: (old, tr) => {
-    if (!tr.docChanged && !tr.selection && tr.effects.length === 0) return old
-    if (!isNewParagraph(tr.state)) return Decoration.none
-    const question = questionOf(tr.state)
-    if (question === undefined) return Decoration.none
-    return Decoration.set([Decoration.widget({ widget: new AskWidget(question.id, question.text), side: 1 }).range(tr.state.selection.main.head)])
-  },
-  provide: field => EditorView.decorations.from(field),
-})
-
-// ---- the topic of a section, in the margin -------------------------------
-
-class CoversWidget extends WidgetType {
-  constructor(readonly text: string) {
-    super()
-  }
-
-  eq(other: CoversWidget): boolean {
-    return other.text === this.text
-  }
-
-  toDOM(): HTMLElement {
-    const node = document.createElement('span')
-    node.className = 'cm-covers'
-    node.append(this.text)
-    return node
-  }
-
-  ignoreEvent(): boolean {
-    return true
-  }
-}
-
-// After the heading of a section that covers a topic, a quiet mark names
-// the topic. It adds no text to the draft.
-export const sectionMarks = EditorView.decorations.compute(['doc', modelField], state => {
-  const model = state.field(modelField)
-  if (model.rework === undefined) return Decoration.none
-  const marks = labelsFor(model.rework, model.brief, state.doc.toString()).filter(
-    mark => mark.line >= 1 && mark.line <= state.doc.lines,
-  )
-  return Decoration.set(
-    marks.map(mark => Decoration.widget({ widget: new CoversWidget(mark.text), side: 1 }).range(state.doc.line(mark.line).to)),
-    true,
-  )
-})

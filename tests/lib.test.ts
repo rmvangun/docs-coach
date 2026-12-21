@@ -19,7 +19,6 @@ import {
   chunksOf,
   isReworkShape,
   isRework,
-  labelsFor,
   mapReworkLines,
   matchTopics,
   mergeReworkReplies,
@@ -965,18 +964,6 @@ describe('rework', () => {
     expect(nextQuestion(brief, statuses, [])).toBeUndefined()
     expect(nextQuestion(brief, statuses, [], true)?.topicId).toBe('usage')
     expect(nextQuestion(brief, statuses, ['usage'], true)?.topicId).toBe('config')
-  })
-
-  test('names the topics of a section after its heading', async () => {
-    const brief = reworkBrief()
-    const topics = applyReworkReplies(matchTopics(brief, README), [{ id: 'usage', state: 'covered', evidence: 'Open a file with the editor', detail: '' }], README)
-    const result = buildRework('abc', README, topics)
-    expect(labelsFor(result, brief, README)).toEqual([
-      { line: 5, text: 'Covers: Install' },
-      { line: 9, text: 'Covers: Usage' },
-      { line: 17, text: 'Covers in part: Limits' },
-    ])
-    expect(labelsFor(undefined, brief, README)).toEqual([])
   })
 
   test('checks the shape of a result that comes from a file', async () => {

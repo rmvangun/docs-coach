@@ -372,37 +372,6 @@ export const isReworkShape = (value: unknown, brief: Brief): value is Rework => 
   return topicsOk && sectionsOk
 }
 
-// A quiet mark at the end of a heading line: the topics that the section
-// covers. `line` is the 1-based line of the heading.
-export type SectionLabel = { line: number; text: string }
-
-const LABEL_MAX = 90
-
-// Gives the label of each heading of `doc` that covers a topic of `rework`.
-// A heading is found by its text, so a label follows the heading while the
-// person types, until the next result arrives.
-export const labelsFor = (rework: Rework | undefined, brief: Brief, doc: string): SectionLabel[] => {
-  if (rework === undefined) return []
-  const labels: SectionLabel[] = []
-  for (const section of sectionsOf(doc)) {
-    if (section.level === 0) continue
-    const mine = rework.topics.filter(one => one.state !== 'missing' && one.heading === section.heading)
-    if (mine.length === 0) continue
-    const name = (state: ReworkState): string =>
-      mine
-        .filter(one => one.state === state)
-        .map(one => brief.topics.find(topic => topic.id === one.id)?.title ?? one.id)
-        .join(', ')
-    const whole = name('covered')
-    const part = name('partly')
-    const text = [whole === '' ? '' : `Covers: ${whole}`, part === '' ? '' : `Covers in part: ${part}`]
-      .filter(Boolean)
-      .join('; ')
-    labels.push({ line: section.from, text: text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1)}…` : text })
-  }
-  return labels
-}
-
 // The results of rework, by a key that the caller builds from the brief
 // and the text. A typing pause on text that the coach already read finds the
 // stored result, and the model is not called again. The oldest result goes

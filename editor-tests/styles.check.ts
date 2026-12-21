@@ -25,13 +25,15 @@ const contrast = (a: string, b: string): number => {
   return (high + 0.05) / (low + 0.05)
 }
 
+const MARKS = ['mark-error', 'mark-check', 'mark-suggest', 'mark-note']
+
 // The selection has to show against the page, because a person who cannot
 // see it cannot tell that a click or a drag worked. The text inside it has
 // to stay readable.
 for (const [name, colors] of [['light', light], ['dark', dark]] as const) {
   describe(`the ${name} palette`, () => {
     test('has the colors that the checks read', () => {
-      for (const key of ['bg', 'text', 'select', 'spell', 'grammar']) assert.ok(colors[key] !== undefined, `--${key} is missing`)
+      for (const key of ['bg', 'text', 'select', 'accent', ...MARKS]) assert.ok(colors[key] !== undefined, `--${key} is missing`)
     })
 
     test('shows the selection against the page', () => {
@@ -42,16 +44,13 @@ for (const [name, colors] of [['light', light], ['dark', dark]] as const) {
       assert.ok(contrast(colors.text as string, colors.select as string) >= 4.5)
     })
 
-    test('shows the spelling underline against the page', () => {
-      assert.ok(contrast(colors.spell as string, colors.bg as string) >= 4.5)
+    test('shows each mark color against the page', () => {
+      for (const key of MARKS) assert.ok(contrast(colors[key] as string, colors.bg as string) >= 4.5, `--${key} is too faint`)
     })
 
-    test('shows the grammar underline against the page', () => {
-      assert.ok(contrast(colors.grammar as string, colors.bg as string) >= 4.5)
-    })
-
-    test('tells the two underlines apart', () => {
-      assert.notEqual(colors.grammar, colors.spell)
+    test('gives each purpose its own color, apart from the accent', () => {
+      const values = [...MARKS.map(key => colors[key]), colors.accent]
+      assert.equal(new Set(values).size, values.length)
     })
   })
 }

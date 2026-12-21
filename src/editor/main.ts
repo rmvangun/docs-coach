@@ -11,14 +11,13 @@ import { EditorView, drawSelection, keymap } from '@codemirror/view'
 import { codeColors, markdownLanguage } from './languages'
 import { preview, setTheme } from './preview'
 import { grammar } from './grammar'
-import { spelling } from './spelling'
+import { setAddWord, spelling } from './spelling'
+import { tabAction, tips } from './tips'
 import { applyKnownLinks, applyReview, type ReviewReply } from './review'
 import { applyStale, staleField, type StaleReply } from './stale'
 import {
   accept,
   acceptGhost,
-  askDecorations,
-  sectionMarks,
   dismissLinkEffect,
   dismissNoteEffect,
   editRules,
@@ -26,6 +25,7 @@ import {
   leadInDecorations,
   ghostSelected,
   isNewParagraph,
+  questionOf,
   linkSpec,
   linksField,
   modelField,
@@ -82,6 +82,12 @@ const post = async (path: string, body: unknown): Promise<Record<string, unknown
   return (await reply.json()) as Record<string, unknown>
 }
 
+setAddWord(async word => {
+  const answer = await post('/api/word', { word })
+  if (answer.ok !== true || !Array.isArray(answer.words)) throw new Error('The word was not added.')
+  return answer.words.filter((one): one is string => typeof one === 'string')
+})
+
 type DocState = {
   path: string
   text: string
@@ -91,6 +97,7 @@ type DocState = {
   scaffolds?: string[]
   isRework?: boolean
   rework?: Rework | null
+  words?: string[]
   isSaved: boolean
 }
 
@@ -100,6 +107,7 @@ const modelFrom = (state: DocState): Model => ({
   skippedQuestions: state.skippedQuestions,
   isRework: state.isRework === true,
   rework: state.rework ?? undefined,
+  words: state.words ?? [],
 })
 
 // ---- the state of the page ----------------------------------------------
@@ -121,14 +129,6 @@ const notedStale = new Set<string>()
 const setMessage = (text: string): void => {
   message = text
   renderStatus()
-}
-
-// Presses the first suggestion of the lint tooltip that is open, if any.
-const acceptTooltip = (): boolean => {
-  const button = document.querySelector<HTMLButtonElement>('.cm-tooltip-lint .cm-diagnosticAction')
-  if (button === null) return false
-  button.click()
-  return true
 }
 
 const modelOf = (): Model => view.state.field(modelField)
@@ -207,6 +207,13 @@ const renderCoverage = (): void => {
   box.replaceChildren()
   const model = modelOf()
   box.append(el('h2', 'cap', 'Coverage'))
+  const question = questionOf(view.state)
+  const open = question === undefined ? undefined : model.brief.topics.find(one => one.id === question.topicId)
+  if (question !== undefined && open !== undefined) {
+    const ask = el('div', 'ask')
+    ask.append(el('div', 'meta', `Next question, on ${open.title}`), el('div', 'ask-text', question.text))
+    box.append(ask)
+  }
   const list = el('ul', 'topics')
   for (const topic of model.brief.topics) {
     const status = model.statuses.find(one => one.id === topic.id)
@@ -266,64 +273,8 @@ const renderCoverage = (): void => {
   )
 }
 
-const renderNotes = (): void => {
-  const box = byId('notes')
-  box.replaceChildren()
-  const notes = view.state.field(notesField)
-  if (notes.length === 0) return
-  box.append(el('h2', 'cap', 'Notes'))
-  for (const note of notes) {
-    const card = el('div', 'note')
-    card.append(el('p', undefined, note.text))
-    card.append(el('p', 'meta', `About: ${note.quote}`))
-    if (note.rephrase !== undefined) {
-      card.append(el('p', 'meta', 'A rephrase of this sentence shows under it.'))
-      const spec = rephraseSpec(note)
-      if (spec !== undefined) card.append(button('Use rephrase', () => view.dispatch(spec), 'btn small'))
-      card.append(
-        button('Show', () => {
-          view.dispatch({ effects: selectGhost.of(rephraseId(note.id)), selection: { anchor: note.to }, scrollIntoView: true })
-          view.focus()
-        }, 'btn small'),
-      )
-    }
-    if (note.refresh !== undefined) {
-      card.append(el('p', 'meta', 'The block as its source file has it now shows under it.'))
-      const spec = refreshSpec(note)
-      if (spec !== undefined) card.append(button('Use new block', () => view.dispatch(spec), 'btn small'))
-      card.append(
-        button('Show', () => {
-          view.dispatch({ effects: selectGhost.of(refreshId(note.id)), selection: { anchor: note.to }, scrollIntoView: true })
-          view.focus()
-        }, 'btn small'),
-      )
-    }
-    card.append(
-      button('Dismiss', () => view.dispatch({ effects: dismissNoteEffect.of(note.id) }), 'btn small'),
-    )
-    box.append(card)
-  }
-}
-
-const renderLinks = (): void => {
-  const box = byId('links')
-  box.replaceChildren()
-  const links = view.state.field(linksField)
-  if (links.length === 0) return
-  box.append(el('h2', 'cap', 'Links'))
-  for (const link of links) {
-    const card = el('div', 'note')
-    card.append(el('p', undefined, `Link "${view.state.sliceDoc(link.from, link.to)}" to ${link.url}`))
-    card.append(button('Add link', () => view.dispatch(linkSpec(link)), 'btn small'))
-    card.append(button('Dismiss', () => view.dispatch({ effects: dismissLinkEffect.of(link.id) }), 'btn small'))
-    box.append(card)
-  }
-}
-
 const renderAll = (): void => {
   renderCoverage()
-  renderNotes()
-  renderLinks()
   renderStatus()
 }
 
@@ -426,8 +377,6 @@ const start = async (): Promise<void> => {
         notesField,
         staleField,
         linksField,
-        askDecorations,
-        sectionMarks,
         editRules(refuse),
         history(),
         drawSelection(),
@@ -435,11 +384,12 @@ const start = async (): Promise<void> => {
         syntaxHighlighting(codeColors),
         preview,
         spelling,
+        tips,
         grammar,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([
-          { key: 'Tab', run: target => acceptTooltip() || accept(target) },
+          { key: 'Tab', run: target => tabAction(target) || accept(target) },
           {
             key: 'Escape',
             run: target =>

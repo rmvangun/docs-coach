@@ -13,6 +13,7 @@ import { Tracker, isBreakChange } from '../lib/tracker'
 import { applyKnownLinks } from '../src/editor/review'
 import {
   acceptSpec,
+  markLinkShown,
   addLinkEffect,
   addNoteEffect,
   dismissNoteEffect,
@@ -35,11 +36,11 @@ import {
   rephraseSpec,
   scaffoldSpec,
   scaffoldsField,
-  sectionMarks,
   selectGhost,
   setModel,
   type Model,
 } from '../src/editor/core'
+import { tabAction, tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
 import { makeNote } from '../lib/notes'
 import type { Rework } from '../lib/rework'
 import { SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
@@ -296,7 +297,10 @@ describe('link', () => {
     apply(h, { selection: { anchor: 0 } })
     assert.equal(acceptSpec(h.state), undefined)
     apply(h, { selection: { anchor: from + 3 } })
+    assert.equal(acceptSpec(h.state), undefined)
+    const release = markLinkShown('l1')
     const spec = acceptSpec(h.state)
+    release()
     assert.ok(spec)
     apply(h, spec)
     assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
@@ -668,42 +672,10 @@ describe('rework', () => {
     sections: [],
   }
   const made = (model: Partial<Model>): Harness => {
-    const first = EditorState.create({ doc, extensions: [modelField, sectionMarks, editRules(() => {}), history()] })
+    const first = EditorState.create({ doc, extensions: [modelField, editRules(() => {}), history()] })
     const full = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [], ...model }
     return { state: first.update({ effects: setModel.of(full) }).state, refused: [] }
   }
-  const marks = (h: Harness): { at: number; text: string }[] => {
-    const found: { at: number; text: string }[] = []
-    for (const source of h.state.facet(EditorView.decorations)) {
-      if (typeof source === 'function') continue
-      const cursor = source.iter()
-      for (; cursor.value !== null; cursor.next()) {
-        const widget = cursor.value.spec.widget as { text?: string } | undefined
-        if (widget?.text !== undefined) found.push({ at: cursor.from, text: widget.text })
-      }
-    }
-    return found
-  }
-
-  test('a heading that covers a topic gets a mark at the end of its line', () => {
-    const h = made({ isRework: true, rework })
-    assert.deepEqual(marks(h), [{ at: doc.indexOf('## Install') + '## Install'.length, text: 'Covers: Install; Covers in part: Use' }])
-  })
-
-  test('a doc with no result has no mark, and the mark follows the heading while the person types', () => {
-    assert.deepEqual(marks(made({ isRework: true })), [])
-    const h = made({ isRework: true, rework })
-    apply(h, { changes: { from: doc.indexOf('A short'), insert: 'More. ' }, annotations: Transaction.userEvent.of('input.type') })
-    assert.equal(marks(h).length, 1)
-    apply(h, { changes: { from: doc.indexOf('Install') + 'More. '.length, insert: 'x' }, annotations: Transaction.userEvent.of('input.type') })
-    assert.deepEqual(marks(h), [])
-  })
-
-  test('the marks add no text to the draft', () => {
-    const h = made({ isRework: true, rework })
-    assert.equal(h.state.doc.toString(), doc)
-  })
-
   test('the question is about the section of the caret', () => {
     const statuses = [{ ...open('install'), state: 'partly' as const }, { ...open('use'), state: 'partly' as const, detail: 'The flags.' }]
     const both: Rework = {
@@ -724,5 +696,154 @@ describe('rework', () => {
     const statuses = [{ ...open('install'), state: 'covered' as const }, { ...open('use'), state: 'partly' as const }]
     assert.equal(questionOf(made({ statuses }).state), undefined)
     assert.equal(questionOf(made({ statuses, isRework: true }).state)?.topicId, 'use')
+  })
+})
+
+describe('tooltips of the marks', () => {
+  const doc = 'Read the install guide before you start. The server stores drafts in memory only.'
+  const from = doc.indexOf('install guide')
+  const to = from + 'install guide'.length
+  const link = { id: 'l1', from, to, url: 'https://example.com/guide' }
+  const fake = (h: Harness) => ({ get state() { return h.state }, dispatch: (spec: TransactionSpec) => apply(h, spec) }) as never
+  const withLink = (): Harness => {
+    const h = make(doc)
+    apply(h, { effects: addLinkEffect.of(link) })
+    return h
+  }
+
+  test('the tooltip of a link shows the full URL and Tab adds the link at the caret', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from + 4 } })
+    const items = tipsAtCaret(h.state)
+    assert.equal(items.length, 1)
+    assert.equal(items[0]?.url, link.url)
+    assert.deepEqual(items[0]?.actions.map(one => one.label), ['Add link', 'Dismiss'])
+    const target = tabTarget(items)
+    assert.equal(target?.label, 'Add link')
+    target?.run(fake(h))
+    assert.equal(h.state.doc.toString(), doc.replace('install guide', '[install guide](https://example.com/guide)'))
+    assert.equal(h.refused.length, 0)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('selected words show the tooltip and the accept key adds the link', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from, head: to } })
+    assert.equal(tipsAtCaret(h.state).length, 1)
+    apply(h, { selection: { anchor: from - 2, head: from + 2 } })
+    assert.equal(tipsAtCaret(h.state).length, 1)
+    assert.equal(acceptSpec(h.state), undefined)
+    const release = markLinkShown(link.id)
+    const spec = acceptSpec(h.state)
+    release()
+    assert.ok(spec)
+    apply(h, spec)
+    assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+  })
+
+  test('Tab does not add a link before its tooltip is open', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from + 4 } })
+    assert.equal(tabAction(fake(h)), false)
+    assert.equal(h.state.doc.toString(), doc)
+    const release = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), true)
+    release()
+    assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+  })
+
+  test('Tab stops adding the link when its tooltip closes', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from + 4 } })
+    markLinkShown(link.id)()
+    assert.equal(tabAction(fake(h)), false)
+    assert.equal(acceptSpec(h.state), undefined)
+  })
+
+  test('a caret outside the words shows no tooltip and Tab has no target', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: 0 } })
+    assert.deepEqual(tipsAtCaret(h.state), [])
+    assert.equal(tabTarget(tipsAtCaret(h.state)), undefined)
+  })
+
+  test('the mouse over the words shows the tooltip, and not at the edge outside', () => {
+    const h = withLink()
+    assert.equal(tipsAtPoint(h.state, from + 3, 1).length, 1)
+    assert.equal(tipsAtPoint(h.state, from, -1).length, 0)
+    assert.equal(tipsAtPoint(h.state, to, 1).length, 0)
+  })
+
+  test('dismiss removes the mark and leaves the text', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from + 4 } })
+    tipsAtCaret(h.state)[0]?.actions.find(one => one.label === 'Dismiss')?.run(fake(h))
+    assert.deepEqual(h.state.field(linksField), [])
+    assert.equal(h.state.doc.toString(), doc)
+    assert.deepEqual(tipsAtCaret(h.state), [])
+  })
+
+  test('a note has a dismiss and no Tab target', () => {
+    const h = make(doc)
+    const made = makeNote('n1', { kind: 'vague', text: 'This is vague.', quote: 'stores drafts in memory' }, doc, doc.indexOf('The server'))
+    assert.equal(typeof made, 'object')
+    apply(h, { effects: addNoteEffect.of(made as Exclude<typeof made, string>) })
+    apply(h, { selection: { anchor: doc.indexOf('drafts') } })
+    const items = tipsAtCaret(h.state)
+    assert.equal(items[0]?.look, 'note')
+    assert.equal(items[0]?.text, 'This is vague.')
+    assert.deepEqual(items[0]?.actions.map(one => one.label), ['Dismiss'])
+    assert.equal(tabTarget(items), undefined)
+    items[0]?.actions[0]?.run(fake(h))
+    assert.equal(h.state.field(notesField).length, 0)
+  })
+
+  test('a claim note is a fact to check, and a rephrase note is a recommendation', () => {
+    const sentence = 'The editor sends the draft to the server and the server saves it to a file and then the hooks module reads the file and checks it for gaps.'
+    const text = `Intro line.\n\n${sentence}`
+    const short = 'The editor sends the draft to the server, which saves it to a file. The hooks module then reads the file and checks it for gaps.'
+    const at = text.indexOf(sentence)
+    const claim = makeNote('c1', { kind: 'claim', text: 'No such flag.', quote: 'checks it for gaps' }, text, at)
+    const rephrase = makeNote('r1', { kind: 'long', text: 'Two ideas.', quote: 'sends the draft', rephrase: short }, text, at)
+    assert.equal(typeof claim, 'object')
+    assert.equal(typeof rephrase, 'object')
+    const h = make(text)
+    apply(h, { effects: [addNoteEffect.of(claim as never), addNoteEffect.of(rephrase as never)] })
+    apply(h, { selection: { anchor: text.indexOf('checks it') } })
+    assert.deepEqual(tipsAtCaret(h.state).map(one => one.look), ['check'])
+    apply(h, { selection: { anchor: text.indexOf('sends the') + 2 } })
+    const items = tipsAtCaret(h.state)
+    assert.deepEqual(items.map(one => one.look), ['suggest'])
+    assert.equal(tabTarget(items)?.label, 'Use rephrase')
+  })
+
+  test('overlapping marks all show, and Tab presses the first main action: the fix of the flag', () => {
+    const h = withLink()
+    const fixes = [{ label: 'guides', insert: 'guides' }]
+    const diagnostic: FixDiagnostic = { from, to, severity: 'warning', message: 'A flag.', markClass: 'cm-spell', actions: fixActions(fixes), fixes }
+    apply(h, setDiagnostics(h.state, [diagnostic]))
+    apply(h, { selection: { anchor: from + 3 } })
+    const items = tipsAtCaret(h.state)
+    assert.deepEqual(items.map(one => one.title), ['Spelling', 'Link'])
+    assert.equal(tabTarget(items)?.label, 'guides')
+    tabTarget(items)?.run(fake(h))
+    assert.ok(h.state.doc.toString().includes('Read the guides before'))
+  })
+
+  test('a flag with only the word-list action has no Tab target', () => {
+    const h = make(doc)
+    const diagnostic: FixDiagnostic = {
+      from,
+      to,
+      severity: 'warning',
+      message: 'A flag.',
+      markClass: 'cm-spell',
+      actions: [{ name: 'Add to word list', apply: () => undefined }],
+      fixes: [],
+    }
+    apply(h, setDiagnostics(h.state, [diagnostic]))
+    apply(h, { selection: { anchor: from + 3 } })
+    assert.equal(tabTarget(tipsAtCaret(h.state)), undefined)
   })
 })

@@ -18,6 +18,8 @@ export type OpenRequest = {
   brief: Brief
   // The text of the file, or null when the file does not exist yet.
   text: string | null
+  // The words of the word list of the repository, or none.
+  words: string[]
 }
 
 export type OpenAnswer = { url: string } | { error: string }
@@ -53,6 +55,8 @@ export type Request =
     }
   | { id: string; kind: 'fresh'; abs: string; blocks: Tracked[] }
   | { id: string; kind: 'save'; abs: string; text: string }
+  // Adds one word to the word list of the repository that holds the doc.
+  | { id: string; kind: 'word'; abs: string; word: string }
 
 export type Answer =
   | { id: string; ok: false; error: string }
@@ -62,5 +66,6 @@ export type Answer =
   | { id: string; ok: true; kind: 'links'; links: RawLink[] }
   | { id: string; ok: true; kind: 'fresh'; stale: Staleness[] }
   | { id: string; ok: true; kind: 'save' }
+  | { id: string; ok: true; kind: 'word'; words: string[] }
 
 export const spoolDir = (root: string, session: string): string => `${root}/spool/${session}`

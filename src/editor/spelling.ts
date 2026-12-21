@@ -13,17 +13,21 @@
 // - Code (fences, indented blocks, inline code), URLs, HTML, and tokens that
 //   look like names (`camelCase`, `snake_case`, paths, `a.b`, digits) are not
 //   checked, nor are acronyms in capitals.
-// - The words of the brief count as correct: the titles, the facts, and the
-//   code of the topics.
+// - The words of the brief count as correct: the titles, the facts, the
+//   code of the topics, and the text of its links. So do the words of the
+//   word list of the repository (`.docs-coach/words.txt`).
+// - The tooltip has an "Add to word list" button. A click adds the word to
+//   that file through the editor server and clears the mark at once. The
+//   button never changes the draft.
 
 import { ensureSyntaxTree } from '@codemirror/language'
-import { linter } from '@codemirror/lint'
+import { forceLinting, linter, type Action } from '@codemirror/lint'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import nspell from 'nspell'
 
 import { importAsset } from './chunks'
-import { fixActions, modelField, type Fix, type FixDiagnostic } from './core'
+import { fixActions, modelField, setModel, type Fix, type FixDiagnostic } from './core'
 import type { Brief } from '../../lib/types'
 
 export type Checker = { correct: (word: string) => boolean; suggest: (word: string) => string[] }
@@ -103,6 +107,7 @@ export const briefWords = (brief: Brief): Set<string> => {
     for (const fact of topic.facts) add(fact)
   }
   for (const heading of brief.template?.headings ?? []) add(heading)
+  for (const link of brief.links ?? []) add(link.text)
   return known
 }
 
@@ -142,12 +147,34 @@ export const findMisspellings = (
 
 const MAX_SUGGESTIONS = 3
 
+// Adds a word to the word list and gives the new list. The page sets it.
+export type AddWord = (word: string) => Promise<string[]>
+
+let addWordHandler: AddWord | undefined
+
+export const setAddWord = (handler: AddWord | undefined): void => {
+  addWordHandler = handler
+}
+
+const addWordAction = (word: string, add: AddWord): Action => ({
+  name: 'Add to word list',
+  apply: view => {
+    void add(word)
+      .then(words => {
+        const model = view.state.field(modelField)
+        view.dispatch({ effects: setModel.of({ ...model, words }) })
+        forceLinting(view)
+      })
+      .catch(() => undefined)
+  },
+})
+
 // Gives one diagnostic for each misspelled word. The tooltip shows one
 // button for each suggestion of the checker.
 export const diagnosticsFor = (
   state: EditorState,
   checker: Checker,
-  options: { skip?: Span; known?: ReadonlySet<string> } = {},
+  options: { skip?: Span; known?: ReadonlySet<string>; addWord?: AddWord } = {},
 ): FixDiagnostic[] =>
   findMisspellings(state, checker, options).map(one => {
     const fixes: Fix[] = checker
@@ -161,7 +188,7 @@ export const diagnosticsFor = (
       source: 'spelling',
       markClass: 'cm-spell',
       message: `"${one.word}" may be misspelled.`,
-      actions: fixActions(fixes),
+      actions: [...fixActions(fixes), ...(options.addWord === undefined ? [] : [addWordAction(one.word, options.addWord)])],
       fixes,
     }
   })
@@ -187,7 +214,7 @@ export const lazyChecker = (load: () => Promise<Checker>): (() => Promise<Checke
 const checkerOf = lazyChecker(loadChecker)
 
 const knownCache = new WeakMap<Brief, Set<string>>()
-const knownOf = (brief: Brief): Set<string> => {
+const briefKnown = (brief: Brief): Set<string> => {
   let known = knownCache.get(brief)
   if (known === undefined) {
     known = briefWords(brief)
@@ -196,13 +223,21 @@ const knownOf = (brief: Brief): Set<string> => {
   return known
 }
 
+// The words of the brief and of the word list, in lower case.
+export const knownOf = (brief: Brief, words: readonly string[] = []): Set<string> => {
+  const known = new Set(briefKnown(brief))
+  for (const word of words) for (const part of word.toLowerCase().split(/[-]/)) if (part !== '') known.add(part)
+  return known
+}
+
 export const spelling = linter(
   async (view: EditorView): Promise<FixDiagnostic[]> => {
     const ready = await checkerOf()
     if (ready === undefined) return []
     const state = view.state
+    const model = state.field(modelField)
     const skip = view.hasFocus ? caretSpan(state) : undefined
-    return diagnosticsFor(state, ready, { ...(skip === undefined ? {} : { skip }), known: knownOf(state.field(modelField).brief) })
+    return diagnosticsFor(state, ready, { ...(skip === undefined ? {} : { skip }), known: knownOf(model.brief, model.words), ...(addWordHandler === undefined ? {} : { addWord: addWordHandler }) })
   },
   {
     delay: 500,

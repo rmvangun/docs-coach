@@ -77,6 +77,7 @@ export const makeNote = (
   const from = sentence?.start ?? qFrom
   const to = sentence?.end ?? qFrom + quote.length
   const note: Note = { id, text: raw.text.trim(), quote, from, to, qFrom, qTo: qFrom + quote.length }
+  if (raw.kind !== undefined) note.kind = raw.kind
   const isLong = raw.kind === 'long' || raw.kind === 'run-on'
   if (isLong && sentence !== undefined && raw.rephrase !== undefined && rephraseProblem(raw.rephrase, doc.slice(from, to)) === undefined) {
     note.rephrase = raw.rephrase.trim()

@@ -33,6 +33,7 @@ import {
   type ReworkReply,
 } from '../lib/rework'
 import { proseOf, wordsOf } from '../lib/text'
+import { WORDS_FILE, WORDS_MAX, addWord, isValidWord, parseWords } from '../lib/words'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
 import type { Repo } from '../lib/claims'
 
@@ -247,7 +248,31 @@ const openDoc = async (
   const exists = await $.fs.exists(place.real)
   const text: string | null = exists ? await $.fs.read(place.real) : null
   if (text !== null && text.length > TEXT_MAX) return { error: `${path} is too long for the editor.` }
-  return { request: { path, abs: place.real, brief: brief.brief, text } }
+  const words = await wordListOf($, place.real)
+  return { request: { path, abs: place.real, brief: brief.brief, text, words } }
+}
+
+// The place of the word list for the doc at `abs`: the root of the repository
+// that holds the doc. Gives an error when the file is not in a working folder.
+const wordFileFor = async ($: Dollar, abs: string): Promise<{ file: string } | { error: string }> => {
+  const cwd: string = await $.session.cwd()
+  const folder = abs.slice(0, abs.lastIndexOf('/')) || '/'
+  const root = await repoRootOf(filesOf($), folder, cwd)
+  const place = await inside($, `${root}/${WORDS_FILE}`)
+  if ('error' in place) return place
+  return { file: place.real }
+}
+
+// The words of the word list, or none when the file is missing.
+const wordListOf = async ($: Dollar, abs: string): Promise<string[]> => {
+  const place = await wordFileFor($, abs)
+  if ('error' in place) return []
+  try {
+    if (!(await $.fs.exists(place.file))) return []
+    return parseWords(await $.fs.read(place.file))
+  } catch {
+    return []
+  }
 }
 
 // The loop that answers the requests of the editor server. A model call
@@ -284,7 +309,7 @@ const startLoop = ($: Dollar, dir: string): (() => void) => {
         if (!/^req-[\w-]+\.json$/.test(entry.name) || seen.has(entry.name)) continue
         seen.add(entry.name)
         // A known-links pass makes no model call, so it does not wait behind one.
-        const isQuick = ['req-save-', 'req-fresh-', 'req-lnk-'].some(prefix => entry.name.startsWith(prefix))
+        const isQuick = ['req-save-', 'req-fresh-', 'req-lnk-', 'req-word-'].some(prefix => entry.name.startsWith(prefix))
         const run = () => handle(entry.name).finally(() => seen.delete(entry.name))
         if (isQuick) void run()
         else chain = chain.then(run)
@@ -301,6 +326,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
   const id = request.id
   if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) throw new Error('The request has no valid id.')
   if (request.kind === 'save') return save($, request)
+  if (request.kind === 'word') return word($, request)
   if (request.kind === 'coverage') {
     const brief = parseBrief(request.brief)
     if (!brief.isValid || typeof request.text !== 'string') throw new Error('The request is not valid.')
@@ -371,6 +397,21 @@ const save = async ($: Dollar, request: Extract<Request, { kind: 'save' }>): Pro
   if (!DOC_FILE.test(place.abs) || !DOC_FILE.test(place.real)) throw new Error('The file is not a Markdown or text file.')
   await $.fs.write(place.real, request.text)
   return { id: request.id, ok: true, kind: 'save' }
+}
+
+// Adds one word to the word list. It runs only for a click of the person on
+// the spelling tooltip, and it writes only the word list file.
+const word = async ($: Dollar, request: Extract<Request, { kind: 'word' }>): Promise<Answer> => {
+  if (typeof request.abs !== 'string' || !isValidWord(request.word)) throw new Error('The word is not valid.')
+  const doc = await inside($, request.abs)
+  if ('error' in doc) throw new Error(doc.error)
+  const place = await wordFileFor($, doc.real)
+  if ('error' in place) throw new Error(place.error)
+  const text: string = (await $.fs.exists(place.file)) ? await $.fs.read(place.file) : ''
+  const next = addWord(text, request.word)
+  if (next === undefined && parseWords(text).length >= WORDS_MAX) throw new Error(`The word list is full (${WORDS_MAX} words).`)
+  if (next !== undefined) await $.fs.write(place.file, next)
+  return { id: request.id, ok: true, kind: 'word', words: parseWords(next ?? text) }
 }
 
 const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>): Promise<Answer> => {

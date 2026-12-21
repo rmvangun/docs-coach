@@ -1,13 +1,14 @@
 // The edit rules. The editor refuses a change to the text unless it comes
 // from the person's own input (typing, deleting, cut, paste, drop, undo,
 // redo, or a line break), or it is one of the changes that the plugin may
-// make on the accept key. Each of those is a change that the person saw as
-// a ghost first:
+// make on the accept key. Each of those is a change that the person saw first,
+// as a ghost, or for a link or a fix as a tooltip:
 //
 // - a scaffold: a header, a code block, or a diagram at the end of the draft;
 // - a rephrase: the words of one long sentence, replaced by the words that
 //   the ghost block showed;
-// - a link: the person's own words, put in a Markdown link;
+// - a link: the person's own words, put in a Markdown link, to the URL that
+//   the tooltip showed;
 // - a fix: the words of one flagged word or phrase, replaced by the
 //   suggestion that the tooltip of the flag showed;
 // - a refresh: a block of code that the plugin inserted earlier, replaced by

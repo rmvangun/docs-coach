@@ -30,7 +30,7 @@ already has text starts rework mode.
    (40%).
 3. You write. The editor shows one question at a time in faint type on the
    blank line of a new paragraph. The coach column shows the list of topics
-   with their state, and at most two notes.
+   with their state. Notes, links, and flags show as marks in the text.
 
 ### The question and the coach column
 
@@ -47,6 +47,21 @@ already has text starts rework mode.
   is complete when each required topic is covered or skipped. When the
   document follows a template, the column also lists the template sections
   that the draft does not hold yet.
+- **Marks.** Each note, link suggestion, and flag is a colored underline
+  on its words, and its tooltip holds the message and the actions. The tooltip
+  opens when the mouse is on the words, when the caret is in them, or when
+  you select them. One color and one line style mark one purpose:
+
+  | Mark | Purpose |
+  | --- | --- |
+  | Red, wavy | An error to fix: spelling and grammar. |
+  | Amber, wavy | A fact to check: a command, a flag, a path, a port, or a version that the repository does not support, and a stale block. |
+  | Blue, dashed | A recommendation that Tab applies: a link or a rephrase. |
+  | Violet, dotted | A note about the writing. It has nothing to apply. |
+
+  When marks overlap, the tooltip lists each one. The button with the Tab
+  badge is the one that Tab applies: the fix of a flag first, then a
+  recommendation, then a fact to check.
 - **Notes.** A note is 160 characters or fewer and quotes 6 or fewer
   words of your draft. It appears about 1.5 seconds after you leave the
   paragraph, and it goes when you edit its sentence. A note names the
@@ -63,12 +78,12 @@ already has text starts rework mode.
   its source file has changed since. The mark is a bar beside the block,
   with a note. The note names the file and gives no words. The new block
   shows as a ghost under the old one. Press Tab with the caret in the
-  block, or press "Use new block" on the note, to replace the old block.
+  block, or press "Use new block" in the tooltip, to replace the old block.
   One undo restores it. An edit inside the block removes the mark.
 - **Rephrase.** A note about a long or run-on sentence MAY also offer a
   rephrase of that sentence. The rephrase shows as a faded block under the
   sentence. Press Tab with the caret in the paragraph, or click the block
-  twice, or press "Use rephrase" on the note. The rephrase replaces the
+  twice, or press "Use rephrase" in the tooltip of the note. The rephrase replaces the
   sentence, and one undo restores it. The editor refuses a rephrase that
   is much longer than the sentence or that changes a code span.
 
@@ -96,20 +111,32 @@ source file of the topic. The editor offers it like any other block.
 ### Links
 
 When your own words name a file of the repository, a heading of the
-document, or a URL that the research pass knows, the editor shows a ghost
-link: the words get brackets and the target in faint type. The link is not
-in your file. Press Tab with the caret in those words, or press "Add link"
-in the links list, to apply it. One undo removes it. "Dismiss" removes the
-suggestion. A link adds markup only, never words. The coach checks the
+document, or a URL that the research pass knows, the editor underlines the
+words in blue. The tooltip shows the full URL. The link is not in your
+file. Press Tab with the caret in those words or with those words selected,
+or press "Add link" in the tooltip, to apply it. One undo removes it.
+"Dismiss" removes the suggestion. A link adds markup only, never words. The coach checks the
 link before it shows: the URL must answer with a 2xx status, or the file
 must exist in the folder of the document. A brief MAY list known links in
 `links`, each with `text` (1 to 6 words) and an `https` `url`.
 
 A word that the spell checker flags, or a phrase that the grammar checker
-flags, has a tooltip with one button for each suggestion. Both checkers run
-in the page, and no model gives a suggestion. Click a button, or press Tab
-while the tooltip is open to take the first one. The suggestion replaces
+flags, has a red mark and a tooltip with one button for each suggestion. Both
+checkers run in the page, and no model gives a suggestion. Click a button,
+or press Tab with the caret in the word to take the first one. The suggestion replaces
 the flagged word or phrase only, and one undo restores it.
+
+### The word list
+
+The spell checker flags a name that it does not know, such as a product
+name. To stop that, add the word to `.docs-coach/words.txt` at the root of
+the repository that holds the document. The file has one word per line.
+A line that starts with `#` is a comment. A missing file is normal. The
+tooltip of a spelling flag has an "Add to word list" button. A click adds
+the word to the file, creates the file when it is missing, and clears the
+mark at once. The plugin writes the file only on that click, only a single
+word, and only to that file. The words of the `links` of the brief count as
+known without the list.
 
 ### Blocks under a lead-in
 
@@ -152,9 +179,7 @@ result gives each topic one state:
 
 The coverage column shows the state of each topic and, for a covered or
 partly covered topic, the heading and the line range of the section that
-holds it. It also lists the sections that match no topic. Next to each
-section heading, the editor shows in faint italic type which topic the
-section covers, such as "Covers: Install". The count of open required
+holds it. It also lists the sections that match no topic. The count of open required
 topics comes from the same result. After you edit and pause, the coach
 reads the text again.
 
@@ -167,7 +192,7 @@ ghost blocks, and the accept key work as for a new draft.
 The editor refuses any change that does not come from your own input:
 typing, deleting, cut, paste, drop, undo, redo, or a line break. The
 plugin cannot write text in the draft in any other way. The accept key
-adds a block, and a checked link adds markup only.
+adds a block, a checked link adds markup only, and the word list takes one word on your click.
 
 ### Save
 

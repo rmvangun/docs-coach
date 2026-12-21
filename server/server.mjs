@@ -346,6 +346,16 @@ var trackBlocks = (blocks, brief, known) => {
   return tracked;
 };
 
+// lib/words.ts
+var WORD_MAX = 64;
+var WORD = new RegExp("^\\p{L}[\\p{L}\\p{M}]*(?:['\u2019-][\\p{L}\\p{M}]+)*$", "u");
+var normalWord = (word) => word.trim().replace(/’/g, "'");
+var isValidWord = (word) => {
+  if (typeof word !== "string") return false;
+  const text = normalWord(word);
+  return text.length >= 2 && text.length <= WORD_MAX && WORD.test(text);
+};
+
 // lib/paths.ts
 var draftName = (path3) => {
   const readable = path3.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-120);
@@ -536,12 +546,14 @@ var openDoc = (request) => {
     staleSent: "",
     isRework: false,
     rework: void 0,
+    words: [],
     isScanning: false,
     isRescan: false
   };
   if (old !== void 0 && old.draft.baseHash !== draft.baseHash) doc.lastChecked = "";
   doc.isRework = isRework(fileText ?? "");
   if (!doc.isRework) doc.rework = void 0;
+  doc.words = Array.isArray(request.words) ? request.words.filter(isValidWord) : [];
   doc.path = request.path;
   doc.brief = parsed.brief;
   doc.draft = draft;
@@ -560,6 +572,7 @@ var stateOf = (doc) => ({
   scaffolds: doc.draft.scaffolds ?? [],
   isRework: doc.isRework,
   rework: doc.rework ?? null,
+  words: doc.words,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash
 });
 var errorText = (error) => error instanceof Error ? error.message : "The check failed.";
@@ -753,6 +766,14 @@ var save = async (doc, text) => {
     doc.isSaving = false;
   }
 };
+var addToWordList = async (doc, word) => {
+  if (!isValidWord(word)) return { ok: false, error: "The word is not valid." };
+  const answer = await ask({ id: newId("word"), kind: "word", abs: doc.abs, word }, WAIT_SAVE_MS);
+  if (!answer.ok) return { ok: false, error: answer.error };
+  if (answer.kind !== "word") return { ok: false, error: "The answer is not valid." };
+  doc.words = answer.words;
+  return { ok: true, words: doc.words };
+};
 var BodyTooBig = class extends Error {
 };
 var readBody = (req) => new Promise((resolve, reject) => {
@@ -893,6 +914,10 @@ var handle = async (req, res) => {
   if (url.pathname === "/api/save") {
     if (!isString(body.text)) return deny(400, "text is required.");
     return json(res, 200, await save(doc, body.text));
+  }
+  if (url.pathname === "/api/word") {
+    if (!isString(body.word) || !isValidWord(body.word)) return deny(400, "A valid word is required.");
+    return json(res, 200, await addToWordList(doc, body.word));
   }
   deny(404, "Not found.");
 };

@@ -26,6 +26,7 @@ import {
   StateEffect,
   StateField,
   Transaction,
+  type Text,
   type TransactionSpec,
 } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
@@ -38,7 +39,7 @@ import { paragraphAt } from '../../lib/text'
 import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
-import { type Rework } from '../../lib/rework'
+import { sectionsOf, type Rework, type ReworkSection } from '../../lib/rework'
 import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
@@ -102,9 +103,34 @@ export const scaffoldsField = StateField.define<string[]>({
   },
 })
 
+// The sections of each doc that the editor held. A doc of the editor never
+// changes, so a caret move reads the stored sections.
+const sectionCache = new WeakMap<Text, ReworkSection[]>()
+
+const sectionsIn = (doc: Text): ReworkSection[] => {
+  const held = sectionCache.get(doc)
+  if (held !== undefined) return held
+  const found = sectionsOf(doc.toString())
+  sectionCache.set(doc, found)
+  return found
+}
+
+// The ids of the topics that the section of the caret covers in part, or
+// undefined when no reading of the doc is there. A section is found by the
+// text of its heading, as its label is.
+const nearOf = (state: EditorState, rework: Rework | undefined): string[] | undefined => {
+  if (rework === undefined) return undefined
+  const line = state.doc.lineAt(state.selection.main.head).number
+  const section = sectionsIn(state.doc).find(one => one.from <= line && line <= one.to)
+  if (section === undefined) return []
+  return rework.topics.filter(one => one.state === 'partly' && one.heading === section.heading).map(one => one.id)
+}
+
 export const questionOf = (state: EditorState): Question | undefined => {
   const model = state.field(modelField)
-  return nextQuestion(model.brief, model.statuses, model.skippedQuestions, model.isRework === true)
+  const isRework = model.isRework === true
+  const near = isRework ? nearOf(state, model.rework) : undefined
+  return nextQuestion(model.brief, model.statuses, model.skippedQuestions, isRework, near)
 }
 
 // ---- the ghost block -----------------------------------------------------

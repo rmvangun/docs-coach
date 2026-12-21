@@ -966,6 +966,26 @@ describe('rework', () => {
     expect(nextQuestion(brief, statuses, ['usage'], true)?.topicId).toBe('config')
   })
 
+  test('asks a partly covered topic for the part that the doc lacks', async () => {
+    const brief = reworkBrief()
+    const title = brief.topics.find(one => one.id === 'usage')!.title
+    const statuses = initStatuses(brief).map(one => ({ ...one, state: 'partly' as const, detail: one.id === 'usage' ? 'The flags of the command.' : '' }))
+    const asked = nextQuestion(brief, statuses, ['install'], true)
+    expect(asked?.topicId).toBe('usage')
+    expect(asked?.text).toBe(`${title}: what can you tell the reader about the part that the doc lacks? The flags of the command.`)
+    expect(nextQuestion(brief, statuses, ['install', 'usage'], true)?.text).toMatch(/^What more does the reader need to know about /)
+  })
+
+  test('asks first about the section of the caret, then about a topic that the doc lacks', async () => {
+    const brief = reworkBrief()
+    const states: Record<string, 'partly' | 'open'> = { install: 'partly', usage: 'open', config: 'open', limits: 'partly' }
+    const statuses = initStatuses(brief).map(one => ({ ...one, state: states[one.id]! }))
+    expect(nextQuestion(brief, statuses, [], true)?.topicId).toBe('install')
+    expect(nextQuestion(brief, statuses, [], true, ['limits'])?.topicId).toBe('limits')
+    expect(nextQuestion(brief, statuses, [], true, [])?.topicId).toBe('usage')
+    expect(nextQuestion(brief, statuses, ['usage', 'config'], true, [])?.topicId).toBe('install')
+  })
+
   test('checks the shape of a result that comes from a file', async () => {
     const brief = reworkBrief()
     const result = buildRework('abc', README, matchTopics(brief, README).topics)

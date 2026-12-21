@@ -13,7 +13,7 @@ import { preview, setTheme } from './preview'
 import { grammar } from './grammar'
 import { setAddWord, spelling } from './spelling'
 import { tabAction, tips } from './tips'
-import { applyKnownLinks, applyReview, type ReviewReply } from './review'
+import { applyKnownLinks, applyReview, dismissedBy, type ReviewReply } from './review'
 import { applyStale, staleField, type StaleReply } from './stale'
 import {
   accept,
@@ -130,6 +130,10 @@ const tracker = new Tracker()
 let pendingReview: { reply: ReviewReply } | undefined
 // Known links that wait for the caret to leave the paragraph of their name.
 let pendingLinks: RawLink[] = []
+// The names that this page load showed or applied, and the names that the
+// person dismissed. A reload starts both again from the draft.
+const offered = new Set<string>()
+const dismissed = new Set<string>()
 let pendingStale: StaleReply | undefined
 const notedStale = new Set<string>()
 
@@ -329,7 +333,7 @@ const scheduleReview = (paragraph: string, tries = 0, delay = REVIEW_PAUSE_MS): 
 
 const requestReview = (paragraph: string, tries: number): void => {
   const visible = view.state.field(notesField).length
-  void post('/api/review', { paragraph, before: '', visible: Math.min(visible, MAX_VISIBLE) })
+  void post('/api/review', { paragraph, before: '', visible: Math.min(visible, MAX_VISIBLE), offered: [...offered] })
     .then(reply => {
       if (reply.isAccepted === true) return
       // The gate refused. Ask again a little later.
@@ -341,14 +345,15 @@ const requestReview = (paragraph: string, tries: number): void => {
 
 // Asks the server for the known links of the brief over the whole draft.
 const requestLinks = (): void => {
-  void post('/api/links', {}).catch(() => undefined)
+  void post('/api/links', { offered: [...offered] }).catch(() => undefined)
 }
 
 const tryLinks = (): void => {
+  pendingLinks = pendingLinks.filter(one => !offered.has(one.text) && !dismissed.has(one.text))
   if (pendingLinks.length === 0) return
   const { waiting, shown } = applyKnownLinks(view, pendingLinks, `k${Date.now().toString(36)}`)
   pendingLinks = waiting
-  if (shown.length > 0) void post('/api/tried', { names: shown }).catch(() => undefined)
+  shown.forEach(name => offered.add(name))
 }
 
 const tryReply = (): void => {
@@ -356,7 +361,10 @@ const tryReply = (): void => {
   if (pendingStale !== undefined && applyStale(view, pendingStale, notedStale)) pendingStale = undefined
   if (pendingReview === undefined) return
   const done = applyReview(view, pendingReview.reply, `n${Date.now().toString(36)}`)
-  if (done) pendingReview = undefined
+  if (done) {
+    pendingReview.reply.links.forEach(one => offered.add(one.text))
+    pendingReview = undefined
+  }
 }
 
 // ---- start ---------------------------------------------------------------
@@ -421,6 +429,11 @@ const start = async (): Promise<void> => {
           },
         }),
         EditorView.updateListener.of(update => {
+          const gone = dismissedBy(update.transactions)
+          if (gone.length > 0) {
+            gone.forEach(name => dismissed.add(name))
+            void post('/api/dismissed', { names: gone }).catch(() => undefined)
+          }
           if (update.docChanged) {
             message = ''
             let at = 0

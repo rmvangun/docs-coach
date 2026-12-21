@@ -19,8 +19,7 @@ const isDraft = (value: unknown): value is Draft => {
     typeof draft.baseHash === 'string' &&
     typeof draft.text === 'string' &&
     Array.isArray(draft.statuses) &&
-    Array.isArray(draft.skippedQuestions) &&
-    Array.isArray(draft.tried)
+    Array.isArray(draft.skippedQuestions)
   )
 }
 

@@ -10,12 +10,13 @@ import { EditorView } from '@codemirror/view'
 import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown'
 import { markdownLanguage } from '../src/editor/languages'
 import { Tracker, isBreakChange } from '../lib/tracker'
-import { applyKnownLinks } from '../src/editor/review'
+import { applyKnownLinks, dismissedBy } from '../src/editor/review'
 import {
   acceptSpec,
   markLinkShown,
   addLinkEffect,
   addNoteEffect,
+  dismissLinkEffect,
   dismissNoteEffect,
   editRules,
   fixActions,
@@ -366,6 +367,18 @@ describe('known links over a saved draft', () => {
     apply(h, { selection: { anchor: 0 } })
     const later = applyKnownLinks(viewOf(h) as never, done.waiting, 'm')
     assert.deepEqual(later.shown, ['Immich', 'Frigate'])
+  })
+
+  test('a dismissal reports the name; an accept, an edit, or a shown ghost does not', () => {
+    const h = make(doc)
+    apply(h, { selection: { anchor: doc.length } })
+    applyKnownLinks(viewOf(h) as never, links, 'k')
+    const link = h.state.field(linksField).find(one => h.state.sliceDoc(one.from, one.to) === 'Home Assistant')
+    assert.ok(link)
+    assert.deepEqual(dismissedBy([h.state.update({ effects: dismissLinkEffect.of(link.id) })]), ['Home Assistant'])
+    assert.deepEqual(dismissedBy([h.state.update({ selection: { anchor: 0 } })]), [])
+    assert.deepEqual(dismissedBy([h.state.update(linkSpec(link))]), [])
+    assert.deepEqual(dismissedBy([h.state.update({ changes: { from: link.from, to: link.to, insert: 'Hue' } })]), [])
   })
 
   test('the accept key adds only the link markup', () => {

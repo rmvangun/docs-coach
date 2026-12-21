@@ -12,7 +12,7 @@ import { codeColors, markdownLanguage } from './languages'
 import { preview, setTheme } from './preview'
 import { grammar } from './grammar'
 import { spelling } from './spelling'
-import { applyReview, type ReviewReply } from './review'
+import { applyKnownLinks, applyReview, type ReviewReply } from './review'
 import { applyStale, staleField, type StaleReply } from './stale'
 import {
   accept,
@@ -42,6 +42,7 @@ import {
 } from './core'
 import { MAX_VISIBLE } from '../../lib/notes'
 import { label, isComplete, missingSections, remaining } from '../../lib/coverage'
+import type { RawLink } from '../../lib/links'
 import { Tracker } from '../../lib/tracker'
 import type { Rework } from '../../lib/rework'
 import type { TopicStatus } from '../../lib/types'
@@ -112,6 +113,8 @@ let view: EditorView
 
 const tracker = new Tracker()
 let pendingReview: { reply: ReviewReply } | undefined
+// Known links that wait for the caret to leave the paragraph of their name.
+let pendingLinks: RawLink[] = []
 let pendingStale: StaleReply | undefined
 const notedStale = new Set<string>()
 
@@ -376,7 +379,20 @@ const requestReview = (paragraph: string, tries: number): void => {
     .catch(() => tracker.forget(paragraph))
 }
 
+// Asks the server for the known links of the brief over the whole draft.
+const requestLinks = (): void => {
+  void post('/api/links', {}).catch(() => undefined)
+}
+
+const tryLinks = (): void => {
+  if (pendingLinks.length === 0) return
+  const { waiting, shown } = applyKnownLinks(view, pendingLinks, `k${Date.now().toString(36)}`)
+  pendingLinks = waiting
+  if (shown.length > 0) void post('/api/tried', { names: shown }).catch(() => undefined)
+}
+
 const tryReply = (): void => {
+  tryLinks()
   if (pendingStale !== undefined && applyStale(view, pendingStale, notedStale)) pendingStale = undefined
   if (pendingReview === undefined) return
   const done = applyReview(view, pendingReview.reply, `n${Date.now().toString(36)}`)
@@ -486,6 +502,7 @@ const start = async (): Promise<void> => {
   byId('save').addEventListener('click', () => void saveFile())
   renderAll()
   connect()
+  requestLinks()
 }
 
 const connect = (): void => {
@@ -500,6 +517,7 @@ const connect = (): void => {
   source.addEventListener('state', event => {
     const next = JSON.parse((event as MessageEvent<string>).data) as DocState
     view.dispatch({ effects: setModel.of(modelFrom(next)) })
+    requestLinks()
   })
   source.addEventListener('busy', () => {
     isBusy = true
@@ -521,6 +539,12 @@ const connect = (): void => {
   source.addEventListener('stale', event => {
     pendingStale = JSON.parse((event as MessageEvent<string>).data) as StaleReply
     tryReply()
+  })
+  source.addEventListener('links', event => {
+    const data = JSON.parse((event as MessageEvent<string>).data) as { links: RawLink[] }
+    const names = new Set(pendingLinks.map(one => one.text))
+    pendingLinks = [...pendingLinks, ...data.links.filter(one => !names.has(one.text))]
+    tryLinks()
   })
   source.addEventListener('review', event => {
     pendingReview = { reply: JSON.parse((event as MessageEvent<string>).data) as ReviewReply }

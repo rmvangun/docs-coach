@@ -121,6 +121,8 @@ type Doc = {
   isRework: boolean
   // The last result of the reading, for a doc in rework mode.
   rework: Rework | undefined
+  isScanning: boolean
+  isRescan: boolean
 }
 
 const docs = new Map<string, Doc>()
@@ -166,6 +168,8 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     staleSent: '',
     isRework: false,
     rework: undefined,
+    isScanning: false,
+    isRescan: false,
   }
   // A new base text needs a new coverage check, even when the text is the
   // same as the text that the last check read.
@@ -292,6 +296,43 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
     }
   })()
   return true
+}
+
+// ---- known links --------------------------------------------------------
+
+// Asks for the known links of the brief over the whole draft and sends them
+// to the page. The pass makes no model call and does not use the gate. A
+// call during a pass makes the pass run again once, with the newest text.
+const scanLinks = async (doc: Doc): Promise<void> => {
+  if (doc.isScanning) {
+    doc.isRescan = true
+    return
+  }
+  doc.isScanning = true
+  try {
+    const answer = await ask(
+      {
+        id: newId('lnk'),
+        kind: 'links',
+        abs: doc.abs,
+        brief: doc.brief,
+        text: doc.draft.text,
+        linked: linkedNames(doc),
+        headings: headingsOf(doc.draft.text),
+      },
+      WAIT_MODEL_MS,
+    )
+    if (answer.ok && answer.kind === 'links') send(doc, 'links', { links: answer.links })
+    else send(doc, 'problem', { what: 'links', error: answer.ok ? 'The answer is not valid.' : answer.error })
+  } catch (error) {
+    send(doc, 'problem', { what: 'links', error: errorText(error) })
+  } finally {
+    doc.isScanning = false
+    if (doc.isRescan) {
+      doc.isRescan = false
+      void scanLinks(doc)
+    }
+  }
 }
 
 // ---- stale blocks -------------------------------------------------------
@@ -537,6 +578,16 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
     const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible })
     return json(res, 200, { ok: true, isAccepted })
+  }
+  if (url.pathname === '/api/links') {
+    void scanLinks(doc)
+    return json(res, 200, { ok: true })
+  }
+  if (url.pathname === '/api/tried') {
+    if (!Array.isArray(body.names) || !body.names.every(isString)) return deny(400, 'names are required.')
+    doc.draft.tried = [...new Set([...doc.draft.tried, ...body.names])].slice(-60)
+    persist(doc)
+    return json(res, 200, { ok: true })
   }
   if (url.pathname === '/api/save') {
     if (!isString(body.text)) return deny(400, 'text is required.')

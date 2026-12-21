@@ -5,10 +5,10 @@
 
 import type { EditorView } from '@codemirror/view'
 
-import { firstFree, isLinkable, type RawLink } from '../../lib/links'
+import { firstFree, isLinkable, placeLinks, type RawLink } from '../../lib/links'
 import { makeNote, type RawNote } from '../../lib/notes'
 import { paragraphAt } from '../../lib/text'
-import { addLinkEffect, addNoteEffect } from './core'
+import { addLinkEffect, addNoteEffect, linksField } from './core'
 
 export type ReviewReply = { paragraph: string; notes: RawNote[]; links: RawLink[] }
 
@@ -34,4 +34,21 @@ export const applyReview = (view: EditorView, reply: ReviewReply, id: string): b
     view.dispatch({ effects: addLinkEffect.of({ id: `${id}-l${index}`, from, to: from + link.text.length, url: link.url }) })
   })
   return true
+}
+
+// Shows the known links of a whole draft as ghosts. A link whose first free
+// mention is in the paragraph of the caret waits. Returns the links that
+// wait and the names that now show, which the caller records as tried.
+export const applyKnownLinks = (
+  view: Pick<EditorView, 'state' | 'dispatch'>,
+  links: RawLink[],
+  id: string,
+): { waiting: RawLink[]; shown: string[] } => {
+  const doc = view.state.doc.toString()
+  const taken = view.state.field(linksField)
+  const { placed, waiting } = placeLinks(doc, links, view.state.selection.main.head, taken)
+  placed.forEach((one, index) => {
+    view.dispatch({ effects: addLinkEffect.of({ id: `${id}-k${index}`, from: one.from, to: one.to, url: one.url }) })
+  })
+  return { waiting, shown: placed.map(one => one.text) }
 }

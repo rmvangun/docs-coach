@@ -3,10 +3,13 @@
 // markup and no words. This module checks the candidates and builds the
 // two small edits that make a link.
 
-import { isWordChar, wordsOf } from './text'
+import { isWordChar, paragraphAt, wordsOf } from './text'
 
 export const LINK_WORDS = 6
 export const LINK_MAX = 5
+// The most link ghosts that the editor holds at once. A review adds at most
+// `LINK_MAX`; the pass over a whole draft may add more.
+export const LINK_SHOWN_MAX = 40
 
 export const isUrl = (url: string): boolean => /^https?:\/\/[^\s()<>]+$/.test(url)
 
@@ -140,4 +143,54 @@ export const knownLinks = (paragraph: string, known: RawLink[]): RawLink[] => {
     if (firstFree(paragraph, one.text) >= 0) found.push(one)
   }
   return found
+}
+
+// Gives the links to offer for `text`: the entries of `known`, then
+// `extra`, whose name has a free mention in `text`, is not in `linked`, and
+// has a target that `isReachable` accepts. At most `max`, one for each name,
+// in the order of the candidates. The checks of the targets run together.
+export const pickLinks = async (
+  text: string,
+  known: RawLink[],
+  extra: RawLink[],
+  linked: string[],
+  max: number,
+  isReachable: (url: string) => Promise<boolean>,
+): Promise<RawLink[]> => {
+  const seen = new Set<string>()
+  const candidates: RawLink[] = []
+  for (const link of [...knownLinks(text, known), ...extra]) {
+    if (seen.has(link.text) || linked.includes(link.text) || firstFree(text, link.text) < 0) continue
+    seen.add(link.text)
+    candidates.push(link)
+  }
+  const reachable = await Promise.all(candidates.map(one => isReachable(one.url).catch(() => false)))
+  return candidates.filter((_, index) => reachable[index]).slice(0, max)
+}
+
+export type PlacedLink = { text: string; url: string; from: number; to: number }
+
+// Splits `links` into the ones that can show as a ghost now and the ones
+// that wait. A link goes at the first free mention of its name in `doc`.
+// It waits when that mention is in the paragraph of the caret at `head`. A
+// link with no free mention, or whose mention is under a ghost of `taken`,
+// is dropped.
+export const placeLinks = (
+  doc: string,
+  links: RawLink[],
+  head: number,
+  taken: { from: number; to: number }[],
+): { placed: PlacedLink[]; waiting: RawLink[] } => {
+  const placed: PlacedLink[] = []
+  const waiting: RawLink[] = []
+  const range = paragraphAt(doc, Math.min(Math.max(head, 0), doc.length))
+  for (const link of links) {
+    const from = firstFree(doc, link.text)
+    if (from < 0) continue
+    const to = from + link.text.length
+    if (taken.some(one => from < one.to && to > one.from) || placed.some(one => from < one.to && to > one.from)) continue
+    if (from <= range.end && to >= range.start) waiting.push(link)
+    else placed.push({ ...link, from, to })
+  }
+  return { placed, waiting }
 }

@@ -6,6 +6,7 @@ import { setDiagnostics } from '@codemirror/lint'
 import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
+import { applyKnownLinks } from '../src/editor/review'
 import {
   acceptSpec,
   addLinkEffect,
@@ -322,6 +323,52 @@ describe('link', () => {
     const h = make('Read the guide.')
     apply(h, { changes: { from: 0, insert: 'Evil text ' }, annotations: [markOf.of('link'), isolateHistory.of('full')] })
     assert.equal(h.state.doc.toString(), 'Read the guide.')
+  })
+})
+
+describe('known links over a saved draft', () => {
+  const names = ['Home Assistant', 'Jellyfin', 'Immich', 'Frigate', 'Windsor', 'Plex', 'Sonarr']
+  const links = names.map(text => ({ text, url: `https://example.com/${text.replace(' ', '-')}` }))
+  const doc = ['Windsor runs Home Assistant and Jellyfin.', '', '- Immich keeps photos.', '- Frigate watches cameras.', '', 'Plex and Sonarr stay apart.', '', 'The end.'].join('\n')
+  const viewOf = (h: Harness) => ({
+    get state() {
+      return h.state
+    },
+    dispatch: (tr: Transaction | TransactionSpec) => {
+      h.state = h.state.update(tr as TransactionSpec).state
+    },
+  })
+
+  test('shows every name, more than five, and reports the shown names', () => {
+    const h = make(doc)
+    apply(h, { selection: { anchor: doc.length } })
+    const done = applyKnownLinks(viewOf(h) as never, links, 'k')
+    assert.equal(done.waiting.length, 0)
+    assert.equal(done.shown.length, names.length)
+    assert.equal(h.state.field(linksField).length, names.length)
+  })
+
+  test('holds a name in the paragraph of the caret (the list), and does not report it', () => {
+    const h = make(doc)
+    apply(h, { selection: { anchor: doc.indexOf('Immich') + 2 } })
+    const done = applyKnownLinks(viewOf(h) as never, links, 'k')
+    assert.deepEqual(done.waiting.map(one => one.text), ['Immich', 'Frigate'])
+    assert.ok(!done.shown.includes('Immich'))
+    assert.equal(h.state.field(linksField).length, names.length - 2)
+    apply(h, { selection: { anchor: 0 } })
+    const later = applyKnownLinks(viewOf(h) as never, done.waiting, 'm')
+    assert.deepEqual(later.shown, ['Immich', 'Frigate'])
+  })
+
+  test('the accept key adds only the link markup', () => {
+    const h = make(doc)
+    apply(h, { selection: { anchor: doc.length } })
+    applyKnownLinks(viewOf(h) as never, links, 'k')
+    const link = h.state.field(linksField).find(one => h.state.sliceDoc(one.from, one.to) === 'Immich')
+    assert.ok(link)
+    apply(h, linkSpec(link))
+    assert.ok(h.state.doc.toString().includes('- [Immich](https://example.com/Immich) keeps photos.'))
+    assert.equal(h.refused.length, 0)
   })
 })
 

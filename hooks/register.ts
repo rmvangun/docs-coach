@@ -19,7 +19,7 @@ import { factsText, gatherRepo, packageName, repoRootOf, type Files } from '../l
 import { readTemplate } from '../lib/template'
 import { COVER_SYSTEM, REVIEW_SYSTEM, REWORK_SYSTEM, REWORK_TEXT_MAX, coverPrompt, parseReview, reviewPrompt, reworkPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
-import { LINK_MAX, firstFree, isAnchor, isLocalPath, isUrl, knownLinks, type RawLink } from '../lib/links'
+import { LINK_MAX, LINK_SHOWN_MAX, isAnchor, isLocalPath, isUrl, pickLinks, type RawLink } from '../lib/links'
 import { MAX_VISIBLE, noteProblem, type RawNote } from '../lib/notes'
 import { hashText, isUnder, realPathOf, resolvePath, type Look } from '../lib/paths'
 import {
@@ -317,6 +317,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
   }
   if (request.kind === 'rework') return rework($, request)
   if (request.kind === 'review') return review($, request)
+  if (request.kind === 'links') return links($, request)
   if (request.kind === 'fresh') return fresh($, request)
   throw new Error('The request kind is not known.')
 }
@@ -393,50 +394,69 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
   const linked = request.linked.filter((one): one is string => typeof one === 'string').slice(0, 40)
   const known = [...(brief.brief.links ?? [])]
   const claimNotes = request.checkClaims === true && request.wantNotes === true ? await claimNotesFor($, request.paragraph, folder) : []
+  const own = [...known, ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]
+  const reachable = (url: string) => isReachable($, folder, url, headings)
   const model: string = await $.session.model()
+  // A failed or empty model reply still gives the known links and the
+  // claim notes. It is an error only when it leaves nothing to give.
   const reply = await $.model
     .complete({
-    model,
-    system: REVIEW_SYSTEM,
-    prompt: reviewPrompt({
-      path: place.real.slice(folder.length + 1),
-      brief: brief.brief,
-      paragraph: request.paragraph,
-      before: request.before,
-      files,
-      linked,
-      known,
-      wantNotes: request.wantNotes === true,
-    }),
-    maxTokens: 1200,
-    effort: 'low',
-    timeoutMs: 40_000,
-  })
-    .catch((error: unknown) => {
-      if (claimNotes.length > 0) return undefined
-      throw error
+      model,
+      system: REVIEW_SYSTEM,
+      prompt: reviewPrompt({
+        path: place.real.slice(folder.length + 1),
+        brief: brief.brief,
+        paragraph: request.paragraph,
+        before: request.before,
+        files,
+        linked,
+        known,
+        wantNotes: request.wantNotes === true,
+      }),
+      maxTokens: 1200,
+      effort: 'low',
+      timeoutMs: 40_000,
     })
-  if (reply === undefined) return { id: request.id, ok: true, kind: 'review', notes: claimNotes, links: [] }
-  if (!reply.isAnswered) {
-    if (claimNotes.length > 0) return { id: request.id, ok: true, kind: 'review', notes: claimNotes, links: [] }
+    .catch((error: unknown) => ({ failure: error }))
+  const answered = 'failure' in reply ? undefined : reply.isAnswered ? reply : undefined
+  const parsed = answered === undefined ? { notes: [], links: [] } : parseReview(answered.text)
+  const links = await pickLinks(request.paragraph, own, parsed.links, linked, LINK_MAX, reachable)
+  if (answered === undefined && claimNotes.length === 0 && links.length === 0) {
+    if ('failure' in reply) throw reply.failure
     throw new Error('The model gave no answer.')
   }
-  const parsed = parseReview(reply.text)
   const phrasing: RawNote[] =
     request.wantNotes === true ? parsed.notes.filter(one => noteProblem(one, request.paragraph) === undefined) : []
   const notes: RawNote[] = [...phrasing.slice(0, Math.max(0, MAX_VISIBLE - claimNotes.length)), ...claimNotes]
-  const candidates = [
-    ...knownLinks(request.paragraph, [...known, ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]),
-    ...parsed.links,
-  ]
-  const links: RawLink[] = []
-  for (const link of candidates) {
-    if (links.length >= LINK_MAX) break
-    if (links.some(one => one.text === link.text)) continue
-    if (firstFree(request.paragraph, link.text) < 0 || linked.includes(link.text)) continue
-    if (await isReachable($, folder, link.url, headings)) links.push(link)
-  }
   return { id: request.id, ok: true, kind: 'review', notes, links }
+}
+
+// Gives the known links of the brief for a whole draft: the URLs of the
+// brief, the files of the folder, and the headings of the doc. It makes no
+// model call. A caller shows a link only when its name has a free mention.
+const links = async ($: Dollar, request: Extract<Request, { kind: 'links' }>): Promise<Answer> => {
+  const brief = parseBrief(request.brief)
+  if (
+    !brief.isValid ||
+    typeof request.text !== 'string' ||
+    typeof request.abs !== 'string' ||
+    !Array.isArray(request.linked) ||
+    !Array.isArray(request.headings)
+  ) {
+    throw new Error('The request is not valid.')
+  }
+  if (request.text.length > TEXT_MAX) throw new Error('The text is too long.')
+  const place = await inside($, request.abs)
+  if ('error' in place) throw new Error(place.error)
+  const folder = place.real.slice(0, place.real.lastIndexOf('/')) || '/'
+  const files = await folderFiles($, folder)
+  const headings = request.headings.filter(
+    (one): one is { text: string; slug: string } => typeof one?.text === 'string' && typeof one?.slug === 'string',
+  )
+  const linked = request.linked.filter((one): one is string => typeof one === 'string')
+  const own = [...(brief.brief.links ?? []), ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]
+  const found = await pickLinks(request.text, own, [], linked, LINK_SHOWN_MAX, url => isReachable($, folder, url, headings))
+  return { id: request.id, ok: true, kind: 'links', links: found }
 }
 
 const VERDICT_MAX = 300

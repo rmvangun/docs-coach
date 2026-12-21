@@ -15,7 +15,7 @@ import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
 import { blockText, insertedBlocks, trackBlocks, type Staleness } from '../../lib/fresh'
 import { isValidWord } from '../../lib/words'
 import { startDraft, type Draft } from '../../lib/draft'
-import { TRIED_MAX, headingsOf } from '../../lib/links'
+import { DISMISSED_MAX, headingsOf, linkedNames } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
@@ -126,6 +126,8 @@ type Doc = {
   words: string[]
   isScanning: boolean
   isRescan: boolean
+  // The names that the page showed when it asked for the newest pass.
+  offered: string[]
 }
 
 const docs = new Map<string, Doc>()
@@ -174,6 +176,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     words: [],
     isScanning: false,
     isRescan: false,
+    offered: [],
   }
   // A new base text needs a new coverage check, even when the text is the
   // same as the text that the last check read.
@@ -260,12 +263,11 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
 
 // ---- review -------------------------------------------------------------
 
-const linkedNames = (doc: Doc): string[] => {
-  const names = [...doc.draft.text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map(one => one[1] ?? '')
-  return [...new Set([...names, ...doc.draft.tried])].slice(-TRIED_MAX)
-}
+// The names that the page shows now, from the body of a request.
+const offeredOf = (body: Record<string, unknown>): string[] =>
+  Array.isArray(body.offered) ? body.offered.filter(isString).slice(0, 200) : []
 
-type ReviewBody = { paragraph: string; before: string; visible: number }
+type ReviewBody = { paragraph: string; before: string; visible: number; offered: string[] }
 
 const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
   const now = Date.now()
@@ -281,7 +283,7 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
           brief: doc.brief,
           paragraph: body.paragraph,
           before: body.before,
-          linked: linkedNames(doc),
+          linked: linkedNames(doc.draft.text, doc.draft.dismissed, body.offered),
           headings: headingsOf(doc.draft.text),
           wantNotes: body.visible < MAX_VISIBLE,
           checkClaims: !(doc.draft.scaffolds ?? []).some(one => one.includes(body.paragraph.trim())),
@@ -289,8 +291,6 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
         WAIT_MODEL_MS,
       )
       if (answer.ok && answer.kind === 'review') {
-        doc.draft.tried = [...doc.draft.tried, ...answer.links.map(one => one.text)].slice(-TRIED_MAX)
-        persist(doc)
         send(doc, 'review', { paragraph: body.paragraph, notes: answer.notes, links: answer.links })
       } else {
         send(doc, 'problem', { what: 'review', error: answer.ok ? 'The answer is not valid.' : answer.error })
@@ -309,7 +309,8 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
 // Asks for the known links of the brief over the whole draft and sends them
 // to the page. The pass makes no model call and does not use the gate. A
 // call during a pass makes the pass run again once, with the newest text.
-const scanLinks = async (doc: Doc): Promise<void> => {
+const scanLinks = async (doc: Doc, offered: string[]): Promise<void> => {
+  doc.offered = offered
   if (doc.isScanning) {
     doc.isRescan = true
     return
@@ -323,7 +324,7 @@ const scanLinks = async (doc: Doc): Promise<void> => {
         abs: doc.abs,
         brief: doc.brief,
         text: doc.draft.text,
-        linked: linkedNames(doc),
+        linked: linkedNames(doc.draft.text, doc.draft.dismissed, doc.offered),
         headings: headingsOf(doc.draft.text),
       },
       WAIT_MODEL_MS,
@@ -336,7 +337,7 @@ const scanLinks = async (doc: Doc): Promise<void> => {
     doc.isScanning = false
     if (doc.isRescan) {
       doc.isRescan = false
-      void scanLinks(doc)
+      void scanLinks(doc, doc.offered)
     }
   }
 }
@@ -593,16 +594,16 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     if (!isString(body.paragraph) || !isString(body.before) || typeof body.visible !== 'number') {
       return deny(400, 'paragraph, before, and visible are required.')
     }
-    const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible })
+    const isAccepted = await review(doc, { paragraph: body.paragraph, before: body.before, visible: body.visible, offered: offeredOf(body) })
     return json(res, 200, { ok: true, isAccepted })
   }
   if (url.pathname === '/api/links') {
-    void scanLinks(doc)
+    void scanLinks(doc, offeredOf(body))
     return json(res, 200, { ok: true })
   }
-  if (url.pathname === '/api/tried') {
+  if (url.pathname === '/api/dismissed') {
     if (!Array.isArray(body.names) || !body.names.every(isString)) return deny(400, 'names are required.')
-    doc.draft.tried = [...new Set([...doc.draft.tried, ...body.names])].slice(-TRIED_MAX)
+    doc.draft.dismissed = [...new Set([...doc.draft.dismissed, ...body.names])].slice(-DISMISSED_MAX)
     persist(doc)
     return json(res, 200, { ok: true })
   }

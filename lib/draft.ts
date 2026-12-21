@@ -15,8 +15,11 @@ export type Draft = {
   brief: Brief
   statuses: TopicStatus[]
   skippedQuestions: string[]
-  // The names that the coach already offered as a link.
-  tried: string[]
+  // The names of link suggestions that the person dismissed. A suggestion
+  // that only showed is not here, so it shows again after a reload. A draft
+  // from before this field has none; its old `tried` list mixed shown and
+  // dismissed names and is dropped.
+  dismissed: string[]
   // The blocks that the accept key inserted. A draft from before this field has none.
   scaffolds?: string[]
 }
@@ -38,7 +41,7 @@ export const startDraft = (abs: string, brief: Brief, fileText: string | null, k
     brief,
     statuses: markHeadings(initStatuses(brief, base?.statuses ?? []), brief, text),
     skippedQuestions: base?.skippedQuestions ?? [],
-    tried: base?.tried ?? [],
+    dismissed: base?.dismissed ?? [],
     scaffolds: base?.scaffolds ?? [],
   }
 }

@@ -3,12 +3,13 @@
 // paragraph that it is about, and it is dropped when the paragraph changed.
 // A link shows as a ghost over the person's words; the accept key applies it.
 
+import type { Transaction } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
 import { firstFree, isLinkable, placeLinks, type RawLink } from '../../lib/links'
 import { makeNote, type RawNote } from '../../lib/notes'
 import { paragraphAt } from '../../lib/text'
-import { addLinkEffect, addNoteEffect, linksField } from './core'
+import { addLinkEffect, addNoteEffect, dismissLinkEffect, linksField } from './core'
 
 export type ReviewReply = { paragraph: string; notes: RawNote[]; links: RawLink[] }
 
@@ -36,9 +37,23 @@ export const applyReview = (view: EditorView, reply: ReviewReply, id: string): b
   return true
 }
 
+// The names of the link suggestions that `transactions` dismissed. A ghost
+// that an edit removed, or that the accept key used, is not a dismissal.
+export const dismissedBy = (transactions: readonly Transaction[]): string[] => {
+  const names: string[] = []
+  for (const tr of transactions) {
+    for (const effect of tr.effects) {
+      if (!effect.is(dismissLinkEffect)) continue
+      const link = tr.startState.field(linksField).find(one => one.id === effect.value)
+      if (link !== undefined) names.push(tr.startState.sliceDoc(link.from, link.to))
+    }
+  }
+  return names
+}
+
 // Shows the known links of a whole draft as ghosts. A link whose first free
 // mention is in the paragraph of the caret waits. Returns the links that
-// wait and the names that now show, which the caller records as tried.
+// wait and the names that now show, which the caller keeps from showing twice.
 export const applyKnownLinks = (
   view: Pick<EditorView, 'state' | 'dispatch'>,
   links: RawLink[],

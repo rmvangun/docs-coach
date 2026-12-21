@@ -317,9 +317,18 @@ describe('edit rules', () => {
     }
   })
 
-  test('paste, drop, and completion are refused', async () => {
-    for (const event of ['input.paste', 'input.drop', 'input.complete']) {
-      expect(classifyEdit({ ...base, event, edits: [{ from: 9, to: 9, insert: 'Pasted words' }] }, undefined).isAllowed).toBe(false)
+  test('paste and drop pass, with any text and any length', async () => {
+    const texts = ['Pasted words', 'One line.\n\nTwo paragraphs.\n\n```bash\nnpm ci\n```\n', 'x'.repeat(50_000)]
+    for (const event of ['input.paste', 'input.paste.cut', 'input.drop']) {
+      for (const insert of texts) {
+        expect(classifyEdit({ ...base, event, edits: [{ from: 9, to: 9, insert }] }, undefined).isAllowed).toBe(true)
+      }
+    }
+  })
+
+  test('completion and other plugin changes are refused', async () => {
+    for (const event of ['input.complete', 'input.scaffold', 'plugin']) {
+      expect(classifyEdit({ ...base, event, edits: [{ from: 9, to: 9, insert: 'Other words' }] }, undefined).isAllowed).toBe(false)
     }
   })
 
@@ -327,9 +336,9 @@ describe('edit rules', () => {
     expect(classifyEdit({ ...base, event: undefined }, undefined).isAllowed).toBe(false)
   })
 
-  test('typing cannot bring in a long text', async () => {
+  test('typing has no length limit', async () => {
     const edits = [{ from: 9, to: 9, insert: 'x'.repeat(201) }]
-    expect(classifyEdit({ ...base, event: 'input.type', edits }, undefined).isAllowed).toBe(false)
+    expect(classifyEdit({ ...base, event: 'input.type', edits }, undefined).isAllowed).toBe(true)
   })
 
   test('Enter adds a line break or a list marker and nothing else', async () => {

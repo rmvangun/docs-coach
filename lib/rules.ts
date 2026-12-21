@@ -1,14 +1,12 @@
-// The edit rules. The editor refuses a change to the text unless the
-// person made it with the keyboard, or it is one of the two changes that
-// the plugin may make: a scaffold that the person accepted, and a link.
-// This module decides on a plain description of the change, so that the
-// rules have a test that needs no editor.
+// The edit rules. The editor refuses a change to the text unless it comes
+// from the person's own input (typing, deleting, cut, paste, drop, undo,
+// redo, or a line break), or it is one of the two changes that the plugin
+// may make: a scaffold that the person accepted, and a link. The plugin
+// cannot write text in any other way. This module decides on a plain
+// description of the change, so that the rules have a test that needs no
+// editor.
 
 import { isLinkMarkupOnly, type Edit } from './links'
-
-// The most characters that one typing event may add. Longer text came
-// from somewhere other than the keys.
-export const TYPE_MAX = 200
 
 export type EditInfo = {
   // The user event of the change, such as `input.type` or `delete.backward`.
@@ -43,14 +41,13 @@ export const classifyEdit = (info: EditInfo, offered: string | undefined): Verdi
     return isLinkMarkupOnly(info.before, info.edits) ? yes : no('The change adds more than a link.')
   }
   const event = info.event ?? ''
+  // CodeMirror sets `input.paste` for a paste, `input.drop` for a drop of
+  // outside text, `move.drop` for a drop of text from the draft, and
+  // `delete.cut` for a cut. The text has no length limit.
   if (event.startsWith('delete') || event === 'undo' || event === 'redo' || event.startsWith('move')) return yes
-  if (event.startsWith('input.type')) {
-    return info.edits.every(one => one.insert.length <= TYPE_MAX) ? yes : no('That is too much text for typing.')
-  }
+  if (event.startsWith('input.type') || event.startsWith('input.paste') || event.startsWith('input.drop')) return yes
   if (event === 'input') {
     return info.edits.every(one => LAYOUT.test(one.insert)) ? yes : no('Only a line break or a list marker is allowed.')
   }
-  if (event.startsWith('input.paste')) return no('Paste is off. Write it in your own words.')
-  if (event.startsWith('input.drop')) return no('Dropped text is off. Write it in your own words.')
-  return no('The editor takes only text that you type.')
+  return no('The editor refused a change that did not come from you.')
 }

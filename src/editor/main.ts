@@ -337,8 +337,8 @@ const start = async (): Promise<void> => {
           if (update.docChanged) {
             message = ''
             let at = 0
-            update.changes.iterChangedRanges((_fromA, _toA, fromB) => {
-              at = fromB
+            update.changes.iterChangedRanges((_fromA, _toA, _fromB, toB) => {
+              at = toB
             })
             tracker.edited(at)
             queueText()

@@ -44,10 +44,10 @@ describe('the preview never changes the draft', () => {
     assert.equal(undoDepth(tr.state), 0)
   })
 
-  test('the edit filter still refuses a paste', () => {
+  test('the edit filter takes a paste', () => {
     const state = make('abc')
     const tr = state.update({ changes: { from: 0, insert: 'pasted text' }, userEvent: 'input.paste' })
-    assert.equal(tr.state.doc.toString(), 'abc')
+    assert.equal(tr.state.doc.toString(), 'pasted textabc')
   })
 })
 

@@ -28,8 +28,10 @@
   key. The hooks module MUST check the link first: a URL must answer with
   a 2xx status, and a file must exist in the folder of the doc. The link
   adds markup only, never words, and one undo removes it.
-- The edit filter in `lib/rules.ts` MUST refuse paste, drop, and any
-  change that is not typing, deleting, undo, redo, or a line break.
+- The edit filter in `lib/rules.ts` MUST refuse any change that does not
+  come from the person's own input (typing, deleting, cut, paste, drop,
+  undo, redo, a line break), so the plugin cannot write text except
+  through the accept key.
 - A note is 160 characters or fewer. A note quotes 6 or fewer consecutive
   words of the draft. At most 2 notes show. A note waits until the person
   leaves the paragraph, and it goes when the person edits its sentence.

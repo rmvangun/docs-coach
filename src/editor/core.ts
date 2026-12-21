@@ -443,21 +443,23 @@ export type Fix = { label: string; insert: string }
 // tooltip of the flag shows each one as a button.
 export type FixDiagnostic = Diagnostic & { fixes: Fix[] }
 
-const fixId = (from: number, to: number, index: number): string => `${from}:${to}:${index}`
+// The id names the words, so a spelling flag and a grammar flag on the same
+// word do not offer each other's fix.
+const fixId = (from: number, to: number, insert: string): string => `${from}:${to}:${insert}`
 
 // Gives the transaction that replaces the range with the suggestion, as one
 // step that one undo removes.
-export const fixSpec = (from: number, to: number, index: number, fix: Fix): TransactionSpec => ({
+export const fixSpec = (from: number, to: number, fix: Fix): TransactionSpec => ({
   changes: { from, to, insert: fix.insert },
-  annotations: [markOf.of('fix'), offerOf.of(fixId(from, to, index)), Transaction.userEvent.of('input.fix'), isolateHistory.of('full')],
+  annotations: [markOf.of('fix'), offerOf.of(fixId(from, to, fix.insert)), Transaction.userEvent.of('input.fix'), isolateHistory.of('full')],
 })
 
 // Gives the tooltip buttons of a flag, one for each suggestion.
 export const fixActions = (fixes: Fix[]): Action[] =>
-  fixes.map((fix, index) => ({
+  fixes.map(fix => ({
     name: fix.label,
     apply: (view, from, to) => {
-      view.dispatch(fixSpec(from, to, index, fix))
+      view.dispatch(fixSpec(from, to, fix))
     },
   }))
 
@@ -466,8 +468,8 @@ const fixOffered = (state: EditorState, id: string | undefined): Offered | undef
   let found: Offered | undefined
   forEachDiagnostic(state, (diagnostic, from, to) => {
     const fixes = (diagnostic as Partial<FixDiagnostic>).fixes ?? []
-    fixes.forEach((fix, index) => {
-      if (fixId(from, to, index) === id) found = { kind: 'fix', from, to, text: fix.insert }
+    fixes.forEach(fix => {
+      if (fixId(from, to, fix.insert) === id) found = { kind: 'fix', from, to, text: fix.insert }
     })
   })
   return found

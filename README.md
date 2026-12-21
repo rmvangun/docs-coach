@@ -34,10 +34,10 @@ working folder of the session. The file may not exist yet.
 ### The question and the coach column
 
 - **Question.** The coach asks one question at a time and keeps it until
-  you answer it or skip it. Deleting a sentence does not remove a question.
-  When you start a new paragraph (a blank line after a blank line), the
-  editor shows the open question in faint type on the blank line, with a
-  Skip button. You answer in your own words, in the draft. When your text
+  you answer it or mark its topic "Not needed". Deleting a sentence does not
+  remove a question. When you start a new paragraph (a blank line after a
+  blank line), the editor shows the open question in faint type on the
+  blank line. You answer in your own words, in the draft. When your text
   answers the question, the next open question appears with no key press.
 - **Coverage.** After you pause, the coach checks each topic against the
   draft. A topic is open, partly covered, covered, or marked for a check
@@ -91,6 +91,12 @@ suggestion. A link adds markup only, never words. The coach checks the
 link before it shows: the URL must answer with a 2xx status, or the file
 must exist in the folder of the document. A brief MAY list known links in
 `links`, each with `text` (1 to 6 words) and an `https` `url`.
+
+A word that the spell checker flags, or a phrase that the grammar checker
+flags, has a tooltip with one button for each suggestion. Both checkers run
+in the page, and no model gives a suggestion. Click a button, or press Tab
+while the tooltip is open to take the first one. The suggestion replaces
+the flagged word or phrase only, and one undo restores it.
 
 ### What the editor refuses
 

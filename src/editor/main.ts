@@ -16,7 +16,6 @@ import { applyReview, type ReviewReply } from './review'
 import {
   accept,
   acceptGhost,
-  ASK_SKIP,
   askDecorations,
   dismissLinkEffect,
   dismissNoteEffect,
@@ -101,6 +100,14 @@ let pendingReview: { reply: ReviewReply } | undefined
 const setMessage = (text: string): void => {
   message = text
   renderStatus()
+}
+
+// Presses the first suggestion of the lint tooltip that is open, if any.
+const acceptTooltip = (): boolean => {
+  const button = document.querySelector<HTMLButtonElement>('.cm-tooltip-lint .cm-diagnosticAction')
+  if (button === null) return false
+  button.click()
+  return true
 }
 
 const modelOf = (): Model => view.state.field(modelField)
@@ -374,7 +381,7 @@ const start = async (): Promise<void> => {
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         keymap.of([
-          { key: 'Tab', run: accept },
+          { key: 'Tab', run: target => acceptTooltip() || accept(target) },
           {
             key: 'Escape',
             run: target =>
@@ -435,12 +442,6 @@ const start = async (): Promise<void> => {
     effects: [setTheme.of(themeOf()), setScaffolds.of(state.scaffolds ?? []), setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions })],
   })
   byId('save').addEventListener('click', () => void saveFile())
-  view.dom.addEventListener(ASK_SKIP, event => {
-    const id = (event as CustomEvent<string>).detail
-    void post('/api/question', { id, skipped: true }).then(reply => {
-      view.dispatch({ effects: setModel.of({ ...modelOf(), skippedQuestions: reply.skippedQuestions as string[] }) })
-    })
-  })
   renderAll()
   connect()
 }

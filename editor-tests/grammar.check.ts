@@ -43,6 +43,16 @@ describe('the grammar check finds problems', () => {
     )
   })
 
+  test('gives the text that replaces the flagged phrase for each kind of suggestion', async () => {
+    const doc = 'This is an test of the the editor.'
+    const found = await findGrammar(make(doc), harper)
+    const apply = (one: (typeof found)[number], index: number): string =>
+      doc.slice(0, one.from) + (one.fixes[index]?.insert ?? '') + doc.slice(one.to)
+    assert.equal(apply(found[0]!, 0), 'This is a test of the the editor.')
+    const repeated = found.find(one => doc.slice(one.from, one.to) === 'the the')!
+    assert.ok(repeated.fixes.some(fix => doc.slice(0, repeated.from) + fix.insert + doc.slice(repeated.to) === 'This is an test of the editor.'))
+  })
+
   test('gives each problem a message of 160 characters or fewer and suggestions as words', async () => {
     const [one] = await findGrammar(make('This is an test.'), harper)
     assert.ok(one !== undefined)
@@ -86,13 +96,13 @@ describe('the grammar diagnostics', () => {
     assert.equal(found[0]?.message.length, MAX_MESSAGE)
   })
 
-  test('hold a message and no action, and the doc stays as it was', async () => {
+  test('hold a message and one button for each suggestion, and the doc stays as it was', async () => {
     const doc = 'This is an test.'
     const state = make(doc)
     const diagnostics = grammarDiagnostics(await findGrammar(state, harper))
     assert.equal(diagnostics.length, 1)
     for (const one of diagnostics) {
-      assert.equal(one.actions, undefined)
+      assert.equal(one.actions?.length, one.fixes.length)
       assert.equal(one.source, 'grammar')
       assert.ok(one.message.length <= MAX_MESSAGE)
     }

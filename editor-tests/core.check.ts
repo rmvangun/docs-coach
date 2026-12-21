@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import { history, isolateHistory, undo, redo } from '@codemirror/commands'
+import { setDiagnostics } from '@codemirror/lint'
 import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
 
 import {
@@ -10,6 +11,9 @@ import {
   addNoteEffect,
   dismissNoteEffect,
   editRules,
+  fixActions,
+  fixSpec,
+  type FixDiagnostic,
   ghostOf,
   ghostSelected,
   isNewParagraph,
@@ -140,6 +144,62 @@ describe('scaffold', () => {
     assert.ok(ghost)
     assert.ok(!ghost.text.includes('## Install'))
     assert.ok(ghost.text.includes('npm ci'))
+  })
+})
+
+describe('fix of a flagged word', () => {
+  const doc = 'The writer wrote thsi draft.\n'
+  const from = doc.indexOf('thsi')
+  const fixes = [
+    { label: 'this', insert: 'this' },
+    { label: 'thus', insert: 'thus' },
+  ]
+  const flag = (h: Harness): void => {
+    const diagnostic: FixDiagnostic = { from, to: from + 4, severity: 'warning', message: 'A flag.', actions: fixActions(fixes), fixes }
+    apply(h, setDiagnostics(h.state, [diagnostic]))
+  }
+
+  test('a suggestion of the flag replaces the word and one undo restores it', () => {
+    const h = make(doc)
+    flag(h)
+    apply(h, fixSpec(from, from + 4, 1, fixes[1]!))
+    assert.equal(h.state.doc.toString(), 'The writer wrote thus draft.\n')
+    assert.equal(h.refused.length, 0)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('the button of the tooltip applies its suggestion', () => {
+    const h = make(doc)
+    flag(h)
+    const action = fixActions(fixes)[0]!
+    const view = { dispatch: (spec: TransactionSpec) => apply(h, spec) }
+    action.apply(view as never, from, from + 4)
+    assert.equal(h.state.doc.toString(), 'The writer wrote this draft.\n')
+  })
+
+  test('a fix with no flag, or with words that the flag did not show, is refused', () => {
+    const h = make(doc)
+    apply(h, fixSpec(from, from + 4, 0, fixes[0]!))
+    assert.equal(h.state.doc.toString(), doc)
+    flag(h)
+    apply(h, fixSpec(from, from + 4, 0, { label: 'this', insert: 'this and more words' }))
+    assert.equal(h.state.doc.toString(), doc)
+    assert.equal(h.refused.length, 2)
+  })
+
+  test('a fix of the wrong range is refused', () => {
+    const h = make(doc)
+    flag(h)
+    apply(h, fixSpec(0, 3, 0, fixes[0]!))
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('a paste on the flagged word stays refused', () => {
+    const h = make(doc)
+    flag(h)
+    apply(h, { changes: { from, to: from + 4, insert: 'this' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.toString(), doc)
   })
 })
 

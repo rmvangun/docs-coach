@@ -3,9 +3,9 @@
 // the real CodeMirror state and history.
 //
 // - A filter refuses each change that the person did not type, except the
-//   three that the plugin may make on the accept key, each after the
-//   person saw it as a ghost: a scaffold, a rephrase of one sentence, and
-//   a link.
+//   four that the plugin may make on the accept key or a click, each after
+//   the person saw it: a scaffold, a rephrase of one sentence, a link, and
+//   the fix of a flagged word.
 // - The ghost block shows the section header, the Mermaid diagram, and the
 //   code that the repository holds. It is not in the text until the person accepts it.
 // - The notes sit in the margin of the sentence they are about. An edit of
@@ -17,6 +17,7 @@
 //   blank line. It is a display only and is never part of the text.
 
 import { isolateHistory } from '@codemirror/commands'
+import { forEachDiagnostic, type Action, type Diagnostic } from '@codemirror/lint'
 import {
   Annotation,
   EditorState,
@@ -39,7 +40,7 @@ import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
 // ---- the marks of the plugin's own changes ------------------------------
 
-export type Mark = 'scaffold' | 'rephrase' | 'link' | 'load'
+export type Mark = 'scaffold' | 'rephrase' | 'link' | 'fix' | 'load'
 export const markOf = Annotation.define<Mark>()
 
 // The id of the suggestion that a marked change accepts.
@@ -287,6 +288,46 @@ export const linkSpec = (link: LinkSuggestion): TransactionSpec => ({
   annotations: [markOf.of('link'), offerOf.of(link.id), isolateHistory.of('full')],
 })
 
+// ---- the fix of a flagged word -------------------------------------------
+
+// One suggestion of the local checker: the name on the button, and the text
+// that replaces the flagged range.
+export type Fix = { label: string; insert: string }
+
+// A spelling or grammar flag. The `fixes` come from the local checker; the
+// tooltip of the flag shows each one as a button.
+export type FixDiagnostic = Diagnostic & { fixes: Fix[] }
+
+const fixId = (from: number, to: number, index: number): string => `${from}:${to}:${index}`
+
+// Gives the transaction that replaces the range with the suggestion, as one
+// step that one undo removes.
+export const fixSpec = (from: number, to: number, index: number, fix: Fix): TransactionSpec => ({
+  changes: { from, to, insert: fix.insert },
+  annotations: [markOf.of('fix'), offerOf.of(fixId(from, to, index)), Transaction.userEvent.of('input.fix'), isolateHistory.of('full')],
+})
+
+// Gives the tooltip buttons of a flag, one for each suggestion.
+export const fixActions = (fixes: Fix[]): Action[] =>
+  fixes.map((fix, index) => ({
+    name: fix.label,
+    apply: (view, from, to) => {
+      view.dispatch(fixSpec(from, to, index, fix))
+    },
+  }))
+
+// Finds the suggestion that the id names among the flags of the state.
+const fixOffered = (state: EditorState, id: string | undefined): Offered | undefined => {
+  let found: Offered | undefined
+  forEachDiagnostic(state, (diagnostic, from, to) => {
+    const fixes = (diagnostic as Partial<FixDiagnostic>).fixes ?? []
+    fixes.forEach((fix, index) => {
+      if (fixId(from, to, index) === id) found = { kind: 'fix', from, to, text: fix.insert }
+    })
+  })
+  return found
+}
+
 // ---- the accept key ------------------------------------------------------
 
 // Gives the transaction that the accept key makes now, or undefined. The
@@ -353,7 +394,7 @@ export const editRules = (onRefuse: Refuse) =>
   EditorState.transactionFilter.of(tr => {
     if (!tr.docChanged) return tr
     const mark = tr.annotation(markOf)
-    const needsBefore = mark === 'scaffold' || mark === 'rephrase' || mark === 'link'
+    const needsBefore = mark === 'scaffold' || mark === 'rephrase' || mark === 'link' || mark === 'fix'
     const verdict = classifyEdit(
       {
         event: tr.annotation(Transaction.userEvent),
@@ -378,6 +419,7 @@ const offeredFor = (state: EditorState, mark: Mark, id: string | undefined): Off
     const note = id === undefined ? undefined : rephraseOf(state, id)
     return note?.rephrase === undefined ? undefined : { kind: 'rephrase', from: note.from, to: note.to, text: note.rephrase }
   }
+  if (mark === 'fix') return fixOffered(state, id)
   if (mark === 'link') {
     const link = state.field(linksField).find(one => one.id === id)
     return link === undefined ? undefined : { kind: 'link', from: link.from, to: link.to, url: link.url }
@@ -437,10 +479,6 @@ export const notesField = StateField.define<Note[]>({
 
 // ---- the question on a new paragraph -------------------------------------
 
-// The Skip button of the inline question sends this event from the editor
-// element. The page posts the skip to the server.
-export const ASK_SKIP = 'docs-coach:skip-question'
-
 class AskWidget extends WidgetType {
   constructor(
     readonly id: string,
@@ -453,20 +491,10 @@ class AskWidget extends WidgetType {
     return other.id === this.id && other.text === this.text
   }
 
-  toDOM(view: EditorView): HTMLElement {
+  toDOM(): HTMLElement {
     const node = document.createElement('span')
     node.className = 'cm-ask'
     node.append(this.text)
-    const skip = document.createElement('button')
-    skip.type = 'button'
-    skip.className = 'cm-ask-skip'
-    skip.textContent = 'Skip'
-    skip.addEventListener('mousedown', event => event.preventDefault())
-    skip.addEventListener('click', () => {
-      view.dom.dispatchEvent(new CustomEvent(ASK_SKIP, { detail: this.id }))
-      view.focus()
-    })
-    node.append(skip)
     return node
   }
 

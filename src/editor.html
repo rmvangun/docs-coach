@@ -48,7 +48,8 @@
   .cm-editor .cm-lintRange.cm-grammar { text-decoration: underline wavy var(--grammar); text-underline-offset: 4px; }
   .cm-tooltip-lint .cm-diagnostic { padding: 6px 10px; border-left: 3px solid var(--spell); margin: 0; }
   .cm-tooltip-lint .cm-diagnostic-info { border-left-color: var(--grammar); }
-  .cm-spell-hint { margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .cm-tooltip-lint .cm-diagnosticAction { margin: 4px 4px 0 0; }
+  .cm-tooltip-lint .cm-diagnosticAction:first-of-type::after { content: 'Tab'; margin-left: 6px; padding: 0 4px; font-size: .8em; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
   .cm-note-quote { text-decoration: underline wavy var(--warn); text-underline-offset: 4px; }
   .ghost { margin: 14px 0 0 6px; padding: 10px 12px; border: 1px dashed var(--muted); border-radius: 8px; opacity: .65; cursor: pointer; }
   .ghost pre { margin: 0; white-space: pre-wrap; font: 13px/1.55 var(--mono); }
@@ -62,8 +63,6 @@
   .cm-link-ghost::before { content: '['; opacity: .6; }
   .cm-link-ghost::after { content: '](' attr(data-url) ')'; opacity: .6; font-size: .85em; }
   .cm-ask { color: var(--muted); font-style: italic; }
-  .cm-ask-skip { font: inherit; font-size: .8em; margin-left: 10px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; cursor: pointer; opacity: .7; }
-  .cm-ask-skip:hover { opacity: 1; border-color: var(--muted); }
   .ghost-selected { opacity: 1; border-style: solid; border-color: var(--accent); }
   /* The live preview. It styles the text and adds no text of its own, except
      the bullet and the checkbox in place of their marks. */

@@ -1,12 +1,14 @@
 // The edit rules. The editor refuses a change to the text unless the
-// person made it with the keyboard, or it is one of the three changes that
+// person made it with the keyboard, or it is one of the four changes that
 // the plugin may make on the accept key. Each is a change that the person
 // saw as a ghost first:
 //
 // - a scaffold: a header, a code block, or a diagram at the end of the draft;
 // - a rephrase: the words of one long sentence, replaced by the words that
 //   the ghost block showed;
-// - a link: the person's own words, put in a Markdown link.
+// - a link: the person's own words, put in a Markdown link;
+// - a fix: the words of one flagged word or phrase, replaced by the
+//   suggestion that the tooltip of the flag showed.
 //
 // This module decides on a plain description of the change, so that the
 // rules have a test that needs no editor.
@@ -21,7 +23,7 @@ export type EditInfo = {
   // The user event of the change, such as `input.type` or `delete.backward`.
   event: string | undefined
   // The mark that the plugin put on its own change.
-  mark?: 'scaffold' | 'rephrase' | 'link' | 'load'
+  mark?: 'scaffold' | 'rephrase' | 'link' | 'fix' | 'load'
   edits: Edit[]
   // The text before the change.
   before: string
@@ -32,6 +34,7 @@ export type Offered =
   | { kind: 'scaffold'; text: string }
   | { kind: 'rephrase'; from: number; to: number; text: string }
   | { kind: 'link'; from: number; to: number; url: string }
+  | { kind: 'fix'; from: number; to: number; text: string }
 
 export type Verdict = { isAllowed: true } | { isAllowed: false; reason: string }
 
@@ -68,6 +71,22 @@ export const classifyEdit = (info: EditInfo, offered: Offered | undefined): Verd
       return yes
     }
     return no('The text is not the offered rephrase.')
+  }
+  if (info.mark === 'fix') {
+    const [one] = info.edits
+    if (
+      info.edits.length === 1 &&
+      one !== undefined &&
+      offered?.kind === 'fix' &&
+      one.from === offered.from &&
+      one.to === offered.to &&
+      one.insert === offered.text &&
+      !offered.text.includes('\n') &&
+      !info.before.slice(one.from, one.to).includes('\n')
+    ) {
+      return yes
+    }
+    return no('The text is not the offered fix.')
   }
   if (info.mark === 'link') {
     if (offered?.kind !== 'link' || !isLinkMarkupOnly(info.before, info.edits)) return no('The change adds more than a link.')

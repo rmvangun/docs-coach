@@ -359,6 +359,25 @@ describe('rephrase', () => {
   })
 })
 
+describe('fix of a flagged word', () => {
+  const before = 'The writer wrote thsi draft.'
+  const from = before.indexOf('thsi')
+  const offered: Offered = { kind: 'fix', from, to: from + 4, text: 'this' }
+  const info = (insert: string, at = from) => ({ before, event: 'input.fix', mark: 'fix' as const, edits: [{ from: at, to: at + 4, insert }] })
+
+  test('the rules allow the offered fix and nothing else', () => {
+    expect(classifyEdit(info('this'), offered).isAllowed).toBe(true)
+    expect(classifyEdit(info('thus'), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info('this', from + 1), offered).isAllowed).toBe(false)
+    expect(classifyEdit(info('this'), undefined).isAllowed).toBe(false)
+    expect(classifyEdit(info('this'), { kind: 'scaffold', text: 'this' }).isAllowed).toBe(false)
+  })
+
+  test('the rules refuse a fix that holds a line break', () => {
+    expect(classifyEdit(info('a\nb'), { ...offered, text: 'a\nb' }).isAllowed).toBe(false)
+  })
+})
+
 const scaffold = (text: string): Offered => ({ kind: 'scaffold', text })
 
 describe('edit rules', () => {

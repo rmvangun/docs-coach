@@ -29,6 +29,10 @@
   - a suggested link. It adds markup only, never words. The hooks module
     MUST check the link before the editor shows it: a URL must answer
     with a 2xx status, and a file must exist in the folder of the doc.
+  - a fix for one flagged word or phrase. The local spell checker or the
+    local grammar checker gives the suggestion, and the tooltip of the
+    flag shows it. A click on the suggestion or the accept key replaces
+    that word or phrase only. The model gives no word of it.
 - A note names a problem and MUST NOT give replacement words. Only the
   rephrase of a long or run-on sentence carries words, and only the accept
   key applies it.

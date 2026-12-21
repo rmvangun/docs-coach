@@ -6,7 +6,7 @@
 
 import { forEachDiagnostic } from '@codemirror/lint'
 import { EditorState, StateField, type Extension } from '@codemirror/state'
-import { EditorView, hoverTooltip, showTooltip, type Tooltip } from '@codemirror/view'
+import { closeHoverTooltips, EditorView, hoverTooltip, showTooltip, type Tooltip } from '@codemirror/view'
 
 import {
   dismissLinkEffect,
@@ -174,7 +174,10 @@ const tipDom = (view: EditorView, items: TipItem[]): HTMLElement => {
         button.append(key)
       }
       button.addEventListener('mousedown', event => event.preventDefault())
-      button.addEventListener('click', () => action.run(view))
+      button.addEventListener('click', () => {
+        view.dispatch({ effects: closeHoverTooltips })
+        action.run(view)
+      })
       row.append(button)
     }
     box.append(row)

@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state'
 import aff from '../node_modules/dictionary-en/index.aff'
 import dic from '../node_modules/dictionary-en/index.dic'
 import { markdownLanguage } from '../src/editor/languages'
-import { briefWords, diagnosticsFor, findMisspellings, caretSpan, lazyChecker, makeChecker } from '../src/editor/spelling'
+import { briefWords, diagnosticsFor, knownOf, findMisspellings, caretSpan, lazyChecker, makeChecker } from '../src/editor/spelling'
 import type { Brief } from '../lib/types'
 
 const checker = makeChecker(aff, dic)
@@ -115,5 +115,35 @@ describe('the checker load', () => {
     assert.equal(await next(), checker)
     assert.equal(await next(), checker)
     assert.equal(calls, 2)
+  })
+})
+
+describe('the word list', () => {
+  const brief: Brief = { topics: [], links: [{ text: 'Proxmox', url: 'https://example.com/proxmox' }] }
+
+  test('a word of the list counts as correct, in any case', () => {
+    const known = knownOf({ topics: [] }, ['Jellyfin', 'frig-ate'])
+    assert.deepEqual(words('Jellyfin and jellyfin, frig and ate. Zzyzx wrong.', { known }), ['Zzyzx'])
+  })
+
+  test('the text of a known link counts as correct', () => {
+    assert.deepEqual(words('Proxmox runs it. Qwzxv does not.', { known: knownOf(brief) }), ['Qwzxv'])
+  })
+
+  test('without the list the name is flagged', () => {
+    assert.deepEqual(words('Proxmox runs it.'), ['Proxmox'])
+  })
+
+  test('the tooltip gets an "Add to word list" action after the fixes', async () => {
+    const added: string[] = []
+    const [diagnostic] = diagnosticsFor(make('Thisis cool'), checker, { addWord: async word => (added.push(word), [word]) })
+    const names = diagnostic?.actions?.map(one => one.name) ?? []
+    assert.equal(names.at(-1), 'Add to word list')
+    assert.equal(diagnostic?.fixes.length, names.length - 1)
+  })
+
+  test('no action shows when the page gives no handler', () => {
+    const [diagnostic] = diagnosticsFor(make('Thisis cool'), checker)
+    assert.ok(!(diagnostic?.actions ?? []).some(one => one.name === 'Add to word list'))
   })
 })

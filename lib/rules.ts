@@ -23,7 +23,7 @@ export type EditInfo = {
   // The user event of the change, such as `input.type` or `delete.backward`.
   event: string | undefined
   // The mark that the plugin put on its own change.
-  mark?: 'scaffold' | 'rephrase' | 'link' | 'fix' | 'load'
+  mark?: 'scaffold' | 'leadin' | 'rephrase' | 'link' | 'fix' | 'load'
   edits: Edit[]
   // The text before the change.
   before: string
@@ -32,6 +32,7 @@ export type EditInfo = {
 // What the editor offers now, as a ghost the person can see.
 export type Offered =
   | { kind: 'scaffold'; text: string }
+  | { kind: 'leadin'; at: number; text: string }
   | { kind: 'rephrase'; from: number; to: number; text: string }
   | { kind: 'link'; from: number; to: number; url: string }
   | { kind: 'fix'; from: number; to: number; text: string }
@@ -54,6 +55,20 @@ export const classifyEdit = (info: EditInfo, offered: Offered | undefined): Verd
     const [one] = info.edits
     const isEnd = one !== undefined && one.from === info.before.length && one.to === info.before.length
     if (info.edits.length === 1 && isEnd && offered?.kind === 'scaffold' && one.insert === offered.text) return yes
+    return no('The text is not the offered block.')
+  }
+  if (info.mark === 'leadin') {
+    const [one] = info.edits
+    if (
+      info.edits.length === 1 &&
+      one !== undefined &&
+      offered?.kind === 'leadin' &&
+      one.from === offered.at &&
+      one.to === offered.at &&
+      one.insert === offered.text
+    ) {
+      return yes
+    }
     return no('The text is not the offered block.')
   }
   if (info.mark === 'rephrase') {

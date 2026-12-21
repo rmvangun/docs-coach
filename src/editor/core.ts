@@ -3,11 +3,13 @@
 // the real CodeMirror state and history.
 //
 // - A filter refuses each change that the person did not type, except the
-//   four that the plugin may make on the accept key or a click, each after
-//   the person saw it: a scaffold, a rephrase of one sentence, a link, and
-//   the fix of a flagged word.
+//   five that the plugin may make on the accept key or a click, each after
+//   the person saw it: a scaffold, a block under a lead-in, a rephrase of
+//   one sentence, a link, and the fix of a flagged word.
 // - The ghost block shows the section header, the Mermaid diagram, and the
 //   code that the repository holds. It is not in the text until the person accepts it.
+// - A paragraph that leads in to a block, such as "To install the plugin,
+//   run:", gets the matching block as a ghost under it.
 // - The notes sit in the margin of the sentence they are about. An edit of
 //   that sentence removes the note. A note about a long sentence may come
 //   with a rephrase, which shows as a ghost block under the sentence.
@@ -33,6 +35,7 @@ import { LINK_MAX, linkEdits, type Edit } from '../../lib/links'
 import { addNote, dismissNote, isEdited, mapPos, stepNotes, type Delta } from '../../lib/notes'
 import { classifyEdit, type Offered } from '../../lib/rules'
 import { paragraphAt } from '../../lib/text'
+import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
 import type { Theme } from './diagram'
@@ -40,7 +43,7 @@ import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
 // ---- the marks of the plugin's own changes ------------------------------
 
-export type Mark = 'scaffold' | 'rephrase' | 'link' | 'fix' | 'load'
+export type Mark = 'scaffold' | 'leadin' | 'rephrase' | 'link' | 'fix' | 'load'
 export const markOf = Annotation.define<Mark>()
 
 // The id of the suggestion that a marked change accepts.
@@ -75,7 +78,7 @@ export const scaffoldsField = StateField.define<string[]>({
     let next = list
     for (const effect of tr.effects) if (effect.is(setScaffolds)) next = effect.value
     if (!tr.docChanged) return next
-    if (tr.annotation(markOf) === 'scaffold') {
+    if (tr.annotation(markOf) === 'scaffold' || tr.annotation(markOf) === 'leadin') {
       tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
         next = [...next, inserted.toString()]
       })
@@ -98,6 +101,7 @@ export type Ghost = { offer: Offer; text: string }
 // Gives the scaffold that the editor offers now: the header and the code
 // that the draft lacks for the topic of the current question.
 export const ghostOf = (state: EditorState): Ghost | undefined => {
+  if (leadInOf(state) !== undefined) return undefined
   const question = questionOf(state)
   if (question === undefined) return undefined
   const topic = state.field(modelField).brief.topics.find(one => one.id === question.topicId)
@@ -107,8 +111,9 @@ export const ghostOf = (state: EditorState): Ghost | undefined => {
 }
 
 // The id of the ghost that the person clicked once, or undefined. The id is
-// `scaffold`, `rephrase:<note id>`.
+// `scaffold`, `leadin`, or `rephrase:<note id>`.
 export const SCAFFOLD_ID = 'scaffold'
+export const LEADIN_ID = 'leadin'
 export const rephraseId = (noteId: string): string => `rephrase:${noteId}`
 
 export const selectGhost = StateEffect.define<string | undefined>()
@@ -185,6 +190,80 @@ export const acceptScaffold = (view: EditorView): boolean => {
   if (spec === undefined) return false
   view.dispatch(spec)
   return true
+}
+
+// ---- the block under a lead-in -------------------------------------------
+
+// Gives the block that a lead-in paragraph of the draft asks for. The
+// ghost of the end of the draft waits while one is on offer.
+export const leadInOf = (state: EditorState): LeadIn | undefined => {
+  const model = state.field(modelField)
+  if (model.brief.topics.length === 0) return undefined
+  const skipped = new Set(model.statuses.filter(one => one.skipped).map(one => one.id))
+  return leadInFor(model.brief, skipped, state.doc.toString(), state.selection.main.head)
+}
+
+class LeadInWidget extends WidgetType {
+  constructor(
+    readonly block: string,
+    readonly kind: LeadIn['kind'],
+    readonly isSelected: boolean,
+    readonly theme: Theme,
+  ) {
+    super()
+  }
+
+  eq(other: LeadInWidget): boolean {
+    return other.block === this.block && other.isSelected === this.isSelected && other.theme === this.theme
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const box = document.createElement('div')
+    box.className = this.isSelected ? 'ghost ghost-selected' : 'ghost'
+    box.dataset.ghost = LEADIN_ID
+    box.setAttribute('role', 'button')
+    box.setAttribute('aria-label', 'Suggested block from the repository. Press Tab to add it.')
+    const code = ghostDom(this.block, this.theme, () => view.requestMeasure())
+    const hint = document.createElement('div')
+    hint.className = 'ghost-hint'
+    const what = this.kind === 'mermaid' ? 'diagram' : 'code'
+    hint.textContent = this.isSelected
+      ? `Press Tab or click again to add this ${what} to your draft.`
+      : `The ${what} for this paragraph, from the repository. Click to select.`
+    box.append(code, hint)
+    return box
+  }
+
+  ignoreEvent(): boolean {
+    return false
+  }
+}
+
+export const leadInDecorations = StateField.define<DecorationSet>({
+  create: state => buildLeadIn(state),
+  update: (old, tr) => (tr.docChanged || tr.selection !== undefined || tr.effects.length > 0 ? buildLeadIn(tr.state) : old),
+  provide: field => EditorView.decorations.from(field),
+})
+
+const buildLeadIn = (state: EditorState): DecorationSet => {
+  const lead = leadInOf(state)
+  if (lead === undefined) return Decoration.none
+  const widget = new LeadInWidget(lead.block, lead.kind, state.field(ghostSelected) === LEADIN_ID, state.field(themeField, false) ?? 'light')
+  const side = lead.at < state.doc.length ? -1 : 1
+  return Decoration.set([Decoration.widget({ widget, block: true, side }).range(lead.at)])
+}
+
+// Gives the transaction that adds the block under the lead-in, as one step
+// that one undo removes.
+export const leadInSpec = (state: EditorState): TransactionSpec | undefined => {
+  const lead = leadInOf(state)
+  if (lead === undefined) return undefined
+  return {
+    changes: { from: lead.at, insert: lead.insert },
+    selection: { anchor: lead.anchor },
+    annotations: [markOf.of('leadin'), Transaction.userEvent.of('input.leadin'), isolateHistory.of('full')],
+    scrollIntoView: true,
+  }
 }
 
 // ---- the rephrase ghost --------------------------------------------------
@@ -338,6 +417,7 @@ export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
   const selected = state.field(ghostSelected)
   const head = state.selection.main.head
   if (selected === SCAFFOLD_ID) return scaffoldSpec(state)
+  if (selected === LEADIN_ID) return leadInSpec(state)
   if (selected?.startsWith('rephrase:') === true) {
     const note = rephraseOf(state, selected.slice('rephrase:'.length))
     return note === undefined ? undefined : rephraseSpec(note)
@@ -350,6 +430,8 @@ export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
   }
   const link = state.field(linksField).find(one => head >= one.from && head <= one.to)
   if (link !== undefined) return linkSpec(link)
+  const lead = leadInOf(state)
+  if (lead !== undefined && isCaretNear(lead, head)) return leadInSpec(state)
   if (head === state.doc.length) return scaffoldSpec(state)
   return undefined
 }
@@ -366,7 +448,9 @@ export const acceptGhost = (view: EditorView, id: string): boolean => {
   const spec =
     id === SCAFFOLD_ID
       ? scaffoldSpec(view.state)
-      : id.startsWith('rephrase:')
+      : id === LEADIN_ID
+        ? leadInSpec(view.state)
+        : id.startsWith('rephrase:')
         ? (() => {
             const note = rephraseOf(view.state, id.slice('rephrase:'.length))
             return note === undefined ? undefined : rephraseSpec(note)
@@ -394,7 +478,7 @@ export const editRules = (onRefuse: Refuse) =>
   EditorState.transactionFilter.of(tr => {
     if (!tr.docChanged) return tr
     const mark = tr.annotation(markOf)
-    const needsBefore = mark === 'scaffold' || mark === 'rephrase' || mark === 'link' || mark === 'fix'
+    const needsBefore = mark === 'scaffold' || mark === 'leadin' || mark === 'rephrase' || mark === 'link' || mark === 'fix'
     const verdict = classifyEdit(
       {
         event: tr.annotation(Transaction.userEvent),
@@ -414,6 +498,10 @@ const offeredFor = (state: EditorState, mark: Mark, id: string | undefined): Off
   if (mark === 'scaffold') {
     const text = ghostOf(state)?.text
     return text === undefined ? undefined : { kind: 'scaffold', text }
+  }
+  if (mark === 'leadin') {
+    const lead = leadInOf(state)
+    return lead === undefined ? undefined : { kind: 'leadin', at: lead.at, text: lead.insert }
   }
   if (mark === 'rephrase') {
     const note = id === undefined ? undefined : rephraseOf(state, id)

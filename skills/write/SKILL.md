@@ -8,7 +8,8 @@ or edit the draft.
 
 The coach offers four things, each as a ghost that the person sees first
 and applies with the accept key: a section header, a block from the source
-file, a link, and a rephrase of one long or run-on sentence. A note about
+file (also under a paragraph that leads in to it, such as "run:"), a link,
+and a rephrase of one long or run-on sentence. A note about
 wording names the problem and gives no replacement words. After the person
 answers a question, the coach moves to the next open topic.
 

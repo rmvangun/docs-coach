@@ -98,6 +98,21 @@ in the page, and no model gives a suggestion. Click a button, or press Tab
 while the tooltip is open to take the first one. The suggestion replaces
 the flagged word or phrase only, and one undo restores it.
 
+### Blocks under a lead-in
+
+When a paragraph of your draft leads in to a block, the editor shows the
+matching code block or Mermaid diagram of the brief as a ghost under it.
+A paragraph that ends in a colon, such as "To install the plugin, run:",
+gets the ghost at once. A paragraph that ends in a comma, or in a cue such
+as "run", "below", "for example", or "the flow", gets it after the caret
+leaves the paragraph. The editor pairs the words of the paragraph with the
+title, the facts, and the code of one topic, and it shows nothing when no
+topic or two topics match. A paragraph with text after it, a topic that
+you skipped, and a block that is already in the draft give no ghost. Press
+Tab with the caret in the paragraph or in the blank line under it, or
+click the ghost twice, to add it. One undo removes it. The block is a
+verbatim part of a repository file, so the coach does not write commands.
+
 ### What the editor refuses
 
 The editor takes text that you type. It refuses paste and drop, and it

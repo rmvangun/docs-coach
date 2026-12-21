@@ -5,6 +5,7 @@ import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
 import { startDraft } from '../lib/draft'
 import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, readLinks } from '../lib/links'
+import { leadInFor } from '../lib/leadin'
 import { NoteGate, addNote, dismissNote, makeNote, noteProblem, rephraseProblem, stepNotes } from '../lib/notes'
 import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
 import { nextQuestion } from '../lib/questions'
@@ -721,5 +722,78 @@ describe('questions after a partial answer', () => {
     const brief = parsed()
     const statuses = initStatuses(brief).map(one => (one.id === 'install' ? { ...one, state: 'partly' as const } : one))
     expect(nextQuestion(brief, statuses, [])?.topicId).not.toBe('install')
+  })
+})
+
+describe('lead-in blocks', () => {
+  const brief = {
+    topics: [
+      { id: 'install', title: 'Install', source: 'README.md', level: 'required' as const, facts: ['Install the plugin from the marketplace.'], code: { lang: 'bash', text: 'claude plugin install docs-coach' } },
+      { id: 'use', title: 'Use', source: 'README.md', level: 'suggested' as const, facts: [], code: { lang: 'bash', text: 'claude --plugin-dir .' } },
+      { id: 'design', title: 'Design', source: 'src/index.ts', level: 'required' as const, facts: [], mermaid: 'flowchart TD\n  A --> B' },
+    ],
+  }
+  const none = new Set<string>()
+
+  test('a colon offers the code of the matching topic under the paragraph', async () => {
+    const doc = 'To install the plugin, run:'
+    const lead = leadInFor(brief, none, doc, doc.length)
+    expect(lead?.topicId).toBe('install')
+    expect(lead?.block).toBe('```bash\nclaude plugin install docs-coach\n```')
+    expect(lead?.at).toBe(doc.length)
+    expect(lead?.insert).toBe('\n\n```bash\nclaude plugin install docs-coach\n```\n')
+  })
+
+  test('the blank line that the person typed stays and the block goes under it', async () => {
+    const doc = 'To install the plugin, run:\n\n'
+    const lead = leadInFor(brief, none, doc, doc.length)
+    expect(lead?.at).toBe(doc.length)
+    expect(lead?.insert).toBe('```bash\nclaude plugin install docs-coach\n```\n')
+  })
+
+  test('a block before a heading keeps a blank line after it', async () => {
+    const doc = 'To install the plugin, run:\n\n## Use'
+    const lead = leadInFor(brief, none, doc, 0)
+    expect(lead?.at).toBe(doc.indexOf('## Use'))
+    expect(lead?.insert.endsWith('```\n\n')).toBe(true)
+  })
+
+  test('a comma or a phrase such as "run" counts once the caret has left the paragraph', async () => {
+    const doc = 'To install the plugin,'
+    expect(leadInFor(brief, none, doc, doc.length)).toBeUndefined()
+    expect(leadInFor(brief, none, doc + '\n\n', doc.length + 2)?.topicId).toBe('install')
+    const run = 'To install the plugin, run\n\n'
+    expect(leadInFor(brief, none, run, run.length)?.topicId).toBe('install')
+  })
+
+  test('a diagram cue picks the diagram', async () => {
+    const doc = 'The flow of the design looks like this:'
+    const lead = leadInFor(brief, none, doc, doc.length)
+    expect(lead?.kind).toBe('mermaid')
+    expect(lead?.block).toBe('```mermaid\nflowchart TD\n  A --> B\n```')
+  })
+
+  test('offers nothing when the words match no topic, or match two the same', async () => {
+    expect(leadInFor(brief, none, 'Here is the weather today:', 26)).toBeUndefined()
+    const twins = { topics: [brief.topics[0]!, { ...brief.topics[0]!, id: 'install2' }] }
+    expect(leadInFor(twins, none, 'To install the plugin, run:', 27)).toBeUndefined()
+  })
+
+  test('offers nothing for a skipped topic, a block that is in the draft, or a paragraph with text after it', async () => {
+    expect(leadInFor(brief, new Set(['install']), 'To install the plugin, run:', 27)).toBeUndefined()
+    expect(leadInFor(brief, none, 'To install the plugin, run:\n\nclaude plugin install docs-coach', 0)).toBeUndefined()
+    expect(leadInFor(brief, none, 'To install the plugin, run:\n\n```bash\nmy own command\n```\n', 0)).toBeUndefined()
+    expect(leadInFor(brief, none, 'To install the plugin, run:\n\nThen wait.', 0)).toBeUndefined()
+  })
+
+  test('the edit rules take the offered block at its place and nothing else', async () => {
+    const before = 'To install the plugin, run:'
+    const text = '\n\n```bash\nx\n```\n'
+    const offered: Offered = { kind: 'leadin', at: before.length, text }
+    const edit = (from: number, insert: string) => ({ event: 'input.leadin', mark: 'leadin' as const, before, edits: [{ from, to: from, insert }] })
+    expect(classifyEdit(edit(before.length, text), offered).isAllowed).toBe(true)
+    expect(classifyEdit(edit(before.length, text + 'rm -rf /'), offered).isAllowed).toBe(false)
+    expect(classifyEdit(edit(0, text), offered).isAllowed).toBe(false)
+    expect(classifyEdit(edit(before.length, text), undefined).isAllowed).toBe(false)
   })
 })

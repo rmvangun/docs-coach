@@ -3,6 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
 import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
+import { startDraft } from '../lib/draft'
 import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, readLinks } from '../lib/links'
 import { NoteGate, addNote, dismissNote, makeNote, noteProblem, rephraseProblem, stepNotes } from '../lib/notes'
 import { draftName, isUnder, realPathOf, resolvePath } from '../lib/paths'
@@ -158,6 +159,41 @@ describe('coverage', () => {
   test('a suggested topic does not block completion', async () => {
     const statuses = initStatuses(brief).map(one => (one.id === 'keys' ? one : { ...one, state: 'covered' as const }))
     expect(isComplete(statuses, brief)).toBe(true)
+  })
+})
+
+describe('draft', () => {
+  const brief = parsed()
+  const before = 'The plugin installs with one command, which is npm install.'
+  const kept = () => {
+    const draft = startDraft('/work/README.md', brief, before, undefined)
+    draft.text = `${before}\n\nIt has no keys.`
+    draft.statuses = draft.statuses.map(one => ({ ...one, state: 'covered', detail: 'Found.' }))
+    draft.statuses = setSkipped(draft.statuses, 'limits', true)
+    return draft
+  }
+
+  test('keeps the draft when the file did not change', async () => {
+    const draft = startDraft('/work/README.md', brief, before, kept())
+    expect(draft.text).toBe(`${before}\n\nIt has no keys.`)
+    expect(draft.statuses.map(one => one.state)).toEqual(['covered', 'covered', 'covered'])
+    expect(draft.statuses[2]?.skipped).toBe(true)
+  })
+
+  test('starts again from the file when the file changed outside the editor', async () => {
+    const draft = startDraft('/work/README.md', brief, '', kept())
+    expect(draft.text).toBe('')
+    expect(draft.statuses.map(one => [one.state, one.detail, one.skipped])).toEqual([
+      ['open', '', false],
+      ['open', '', false],
+      ['open', '', false],
+    ])
+  })
+
+  test('starts again from the file when the file is gone', async () => {
+    const draft = startDraft('/work/README.md', brief, null, kept())
+    expect(draft.text).toBe('')
+    expect(draft.statuses.every(one => one.state === 'open')).toBe(true)
   })
 })
 

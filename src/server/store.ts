@@ -6,23 +6,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { draftName, hashText } from '../../lib/paths'
-import type { Brief, TopicStatus } from '../../lib/types'
-
-export type Draft = {
-  abs: string
-  // The hash of the document file when the draft began. The draft is
-  // stale when the file has another hash now.
-  baseHash: string
-  text: string
-  brief: Brief
-  statuses: TopicStatus[]
-  skippedQuestions: string[]
-  // The names that the coach already offered as a link.
-  tried: string[]
-  // The blocks that the accept key inserted. A draft from before this field has none.
-  scaffolds?: string[]
-}
+import { isFresh, type Draft } from '../../lib/draft'
+import { draftName } from '../../lib/paths'
 
 export const draftFile = (dir: string, abs: string): string => path.join(dir, 'docs', `${draftName(abs)}.json`)
 
@@ -45,8 +30,7 @@ export const readDraft = (dir: string, abs: string, fileText: string | null): Dr
   try {
     const value: unknown = JSON.parse(fs.readFileSync(draftFile(dir, abs), 'utf8'))
     if (!isDraft(value) || value.abs !== abs) return undefined
-    if (value.baseHash !== hashText(fileText ?? '')) return undefined
-    return value
+    return isFresh(value, fileText) ? value : undefined
   } catch {
     return undefined
   }

@@ -82,11 +82,18 @@ const post = async (path: string, body: unknown): Promise<Record<string, unknown
   return (await reply.json()) as Record<string, unknown>
 }
 
-setAddWord(async word => {
-  const answer = await post('/api/word', { word })
-  if (answer.ok !== true || !Array.isArray(answer.words)) throw new Error('The word was not added.')
-  return answer.words.filter((one): one is string => typeof one === 'string')
-})
+setAddWord(
+  async word => {
+    const answer = await post('/api/word', { word }).catch(() => {
+      throw new Error('The editor server did not answer.')
+    })
+    if (answer.ok !== true || !Array.isArray(answer.words)) {
+      throw new Error(typeof answer.error === 'string' && answer.error !== '' ? answer.error : 'The server gave no reason.')
+    }
+    return answer.words.filter((one): one is string => typeof one === 'string')
+  },
+  text => setMessage(text),
+)
 
 type DocState = {
   path: string
@@ -239,9 +246,11 @@ const renderCoverage = (): void => {
     }
     row.append(
       button(status.skipped ? 'Needed' : 'Not needed', () => {
-        void post('/api/topic', { id: topic.id, skipped: !status.skipped }).then(reply => {
-          setStatuses(reply.statuses as TopicStatus[])
-        })
+        void post('/api/topic', { id: topic.id, skipped: !status.skipped })
+          .then(reply => {
+            setStatuses(reply.statuses as TopicStatus[])
+          })
+          .catch(() => setMessage(`The topic "${topic.title}" was not changed. The editor server did not answer.`))
       }, 'btn small'),
     )
     list.append(row)

@@ -14,11 +14,21 @@ import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
 import { readTemplate } from '../lib/template'
-import { COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
+import { COVER_SYSTEM, REVIEW_SYSTEM, REWORK_SYSTEM, REWORK_TEXT_MAX, coverPrompt, parseReview, reviewPrompt, reworkPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
 import { LINK_MAX, firstFree, isAnchor, isLocalPath, isUrl, knownLinks, type RawLink } from '../lib/links'
 import { noteProblem, type RawNote } from '../lib/notes'
-import { isUnder, realPathOf, resolvePath, type Look } from '../lib/paths'
+import { hashText, isUnder, realPathOf, resolvePath, type Look } from '../lib/paths'
+import {
+  ReworkCache,
+  applyReworkReplies,
+  buildRework,
+  chunksOf,
+  matchTopics,
+  mergeReworkReplies,
+  parseReworkReply,
+  type ReworkReply,
+} from '../lib/rework'
 import { proseOf, wordsOf } from '../lib/text'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
 
@@ -27,6 +37,8 @@ type Dollar = EngineInterface
 const TOOL = 'mcp__docs-coach__write_open'
 const DOC_FILE = /\.(md|markdown|mdx|txt)$/i
 const TEXT_MAX = 2_000_000
+// The most parts of a doc that rework sends to the model, one call each.
+const REWORK_PARTS_MAX = 5
 const FILES_MAX = 60
 const SOURCE_MAX = 400_000
 
@@ -293,8 +305,49 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
     if (!reply.isAnswered) throw new Error('The model gave no answer.')
     return { id, ok: true, kind: 'coverage', topics: parseCoverReply(reply.text) }
   }
+  if (request.kind === 'rework') return rework($, request)
   if (request.kind === 'review') return review($, request)
   throw new Error('The request kind is not known.')
+}
+
+// The key is the hash of the brief and the hash of the doc text.
+const reworkCache = new ReworkCache()
+
+// Reads a doc that has text. The matching of headings and facts settles the
+// topics that it can. The model reads the doc once for the topics that
+// stay unclear.
+const rework = async ($: Dollar, request: Extract<Request, { kind: 'rework' }>): Promise<Answer> => {
+  const brief = parseBrief(request.brief)
+  if (!brief.isValid || typeof request.text !== 'string') throw new Error('The request is not valid.')
+  if (request.text.length > TEXT_MAX) throw new Error('The text is too long.')
+  const hash = hashText(request.text)
+  const key = `${hashText(JSON.stringify(brief.brief))}:${hash}`
+  const stored = reworkCache.get(key)
+  if (stored !== undefined) return { id: request.id, ok: true, kind: 'rework', rework: stored }
+  const match = matchTopics(brief.brief, request.text)
+  let topics = match.topics
+  if (match.unclear.length > 0) {
+    const parts = chunksOf(request.text, REWORK_TEXT_MAX)
+    if (parts.length > REWORK_PARTS_MAX) throw new Error('The doc is too long for the coach to read.')
+    const model: string = await $.session.model()
+    const replies: ReworkReply[] = []
+    for (const part of parts) {
+      const reply = await $.model.complete({
+        model,
+        system: REWORK_SYSTEM,
+        prompt: reworkPrompt(brief.brief, match.unclear, part),
+        maxTokens: 1200,
+        effort: 'low',
+        timeoutMs: 40_000,
+      })
+      if (!reply.isAnswered) throw new Error('The model gave no answer.')
+      replies.push(...parseReworkReply(reply.text))
+    }
+    topics = applyReworkReplies(match, mergeReworkReplies(replies), request.text)
+  }
+  const result = buildRework(hash, request.text, topics)
+  reworkCache.set(key, result)
+  return { id: request.id, ok: true, kind: 'rework', rework: result }
 }
 
 const save = async ($: Dollar, request: Extract<Request, { kind: 'save' }>): Promise<Answer> => {

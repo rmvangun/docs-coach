@@ -17,6 +17,7 @@ import {
   accept,
   acceptGhost,
   askDecorations,
+  sectionMarks,
   dismissLinkEffect,
   dismissNoteEffect,
   editRules,
@@ -39,6 +40,7 @@ import {
 import { MAX_VISIBLE } from '../../lib/notes'
 import { label, isComplete, missingSections, remaining } from '../../lib/coverage'
 import { Tracker } from '../../lib/tracker'
+import type { Rework } from '../../lib/rework'
 import type { TopicStatus } from '../../lib/types'
 
 const params = new URLSearchParams(location.search)
@@ -83,8 +85,18 @@ type DocState = {
   statuses: TopicStatus[]
   skippedQuestions: string[]
   scaffolds?: string[]
+  isRework?: boolean
+  rework?: Rework | null
   isSaved: boolean
 }
+
+const modelFrom = (state: DocState): Model => ({
+  brief: state.brief,
+  statuses: state.statuses,
+  skippedQuestions: state.skippedQuestions,
+  isRework: state.isRework === true,
+  rework: state.rework ?? undefined,
+})
 
 // ---- the state of the page ----------------------------------------------
 
@@ -196,6 +208,11 @@ const renderCoverage = (): void => {
     head.append(el('span', 'topic-title', topic.title), el('span', 'topic-state', label(status)))
     row.append(head)
     row.append(el('div', 'meta', `${topic.level === 'required' ? 'Required' : 'Suggested'} · ${topic.source}`))
+    const found = model.rework?.topics.find(one => one.id === topic.id)
+    if (found !== undefined && found.state !== 'missing' && !status.skipped) {
+      const where = found.heading === '' ? 'the text before the first heading' : `"${found.heading}"`
+      row.append(el('div', 'meta', `${found.state === 'covered' ? 'Covered' : 'Partly covered'} by ${where}, lines ${found.from} to ${found.to}`))
+    }
     if ((status.state === 'check' || status.state === 'partly') && status.detail !== '' && !status.skipped) {
       const detail = el('div', 'detail')
       detail.append(el('b', '', status.state === 'check' ? 'Check: ' : 'Missing: '), document.createTextNode(status.detail))
@@ -211,6 +228,10 @@ const renderCoverage = (): void => {
     list.append(row)
   }
   box.append(list)
+  const loose = (model.rework?.sections ?? []).filter(one => one.level > 1 && one.topics.length === 0)
+  if (loose.length > 0) {
+    box.append(el('p', 'meta', `No topic matches these sections: ${loose.map(one => one.heading).join(', ')}`))
+  }
   const gaps = missingSections(model.brief, view.state.doc.toString())
   if (model.brief.template !== undefined) {
     box.append(
@@ -372,6 +393,7 @@ const start = async (): Promise<void> => {
         notesField,
         linksField,
         askDecorations,
+        sectionMarks,
         editRules(refuse),
         history(),
         drawSelection(),
@@ -441,7 +463,7 @@ const start = async (): Promise<void> => {
   const themeOf = (): 'light' | 'dark' => (dark.matches ? 'dark' : 'light')
   dark.addEventListener('change', () => view.dispatch({ effects: setTheme.of(themeOf()) }))
   view.dispatch({
-    effects: [setTheme.of(themeOf()), setScaffolds.of(state.scaffolds ?? []), setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions })],
+    effects: [setTheme.of(themeOf()), setScaffolds.of(state.scaffolds ?? []), setModel.of(modelFrom(state))],
   })
   byId('save').addEventListener('click', () => void saveFile())
   renderAll()
@@ -453,9 +475,13 @@ const connect = (): void => {
   source.addEventListener('statuses', event => {
     setStatuses((JSON.parse((event as MessageEvent<string>).data) as { statuses: TopicStatus[] }).statuses)
   })
+  source.addEventListener('rework', event => {
+    const data = JSON.parse((event as MessageEvent<string>).data) as { rework: Rework; statuses: TopicStatus[] }
+    view.dispatch({ effects: setModel.of({ ...modelOf(), rework: data.rework, statuses: data.statuses }) })
+  })
   source.addEventListener('state', event => {
     const next = JSON.parse((event as MessageEvent<string>).data) as DocState
-    view.dispatch({ effects: setModel.of({ brief: next.brief, statuses: next.statuses, skippedQuestions: next.skippedQuestions }) })
+    view.dispatch({ effects: setModel.of(modelFrom(next)) })
   })
   source.addEventListener('busy', () => {
     isBusy = true

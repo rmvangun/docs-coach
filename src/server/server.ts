@@ -106,6 +106,10 @@ type Doc = {
   // The source file of each block that a refresh put in the draft, by the
   // text of the block.
   codeSources: Map<string, string>
+  // The texts in `codeSources` that are Mermaid diagrams.
+  diagramTexts: Set<string>
+  // The text of the code and the diagram of each topic, as the brief gave them.
+  topicTexts: Map<string, { code?: string; mermaid?: string }>
   freshTimer: NodeJS.Timeout | undefined
   isFreshing: boolean
   // The last list of stale blocks that the page got, as text.
@@ -148,6 +152,8 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     coverTimer: undefined,
     isSaving: false,
     codeSources: new Map(),
+    diagramTexts: new Set(),
+    topicTexts: new Map(),
     freshTimer: undefined,
     isFreshing: false,
     staleSent: '',
@@ -269,9 +275,42 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
 
 // ---- stale blocks -------------------------------------------------------
 
+// An edit can remove a mark, and an undo can bring the stale text back. So
+// a check after an edit always sends its result.
 const scheduleFresh = (doc: Doc): void => {
+  doc.staleSent = ''
   if (doc.freshTimer !== undefined) clearTimeout(doc.freshTimer)
   doc.freshTimer = setTimeout(() => void checkFresh(doc), FRESH_PAUSE_MS)
+}
+
+// A refresh puts the new text of a block in the draft. The topic of the
+// block takes the new text then, so the editor does not offer the old block
+// again. An undo of the refresh gives the old text back to the topic.
+const followRefresh = (doc: Doc): boolean => {
+  let isChanged = false
+  for (const topic of doc.brief.topics) {
+    const old = doc.topicTexts.get(topic.id) ?? { code: topic.code?.text, mermaid: topic.mermaid }
+    doc.topicTexts.set(topic.id, old)
+    if (topic.code !== undefined && old.code !== undefined && !doc.draft.text.includes(topic.code.text)) {
+      const next = doc.draft.text.includes(old.code)
+        ? old.code
+        : [...doc.codeSources].find(([text, source]) => source === topic.source && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
+      if (next !== undefined) {
+        topic.code = { ...topic.code, text: next }
+        isChanged = true
+      }
+    }
+    if (topic.mermaid !== undefined && old.mermaid !== undefined && !doc.draft.text.includes(topic.mermaid)) {
+      const next = doc.draft.text.includes(old.mermaid)
+        ? old.mermaid
+        : [...doc.codeSources].find(([text, source]) => source === topic.source && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
+      if (next !== undefined) {
+        topic.mermaid = next
+        isChanged = true
+      }
+    }
+  }
+  return isChanged
 }
 
 // Compares each block that the plugin inserted with the file that it came
@@ -279,6 +318,7 @@ const scheduleFresh = (doc: Doc): void => {
 const checkFresh = async (doc: Doc): Promise<void> => {
   doc.freshTimer = undefined
   if (doc.isFreshing || doc.clients.size === 0) return
+  if (followRefresh(doc)) send(doc, 'state', stateOf(doc))
   const blocks = trackBlocks(
     insertedBlocks(doc.draft.scaffolds ?? []).filter(one => doc.draft.text.includes(blockText(one))),
     doc.brief,
@@ -294,7 +334,9 @@ const checkFresh = async (doc: Doc): Promise<void> => {
     }
     for (const one of stale) {
       const inner = one.fresh === undefined ? undefined : insertedBlocks([one.fresh])[0]
-      if (inner !== undefined) doc.codeSources.set(inner.text, one.source)
+      if (inner === undefined) continue
+      doc.codeSources.set(inner.text, one.source)
+      if (inner.kind === 'mermaid') doc.diagramTexts.add(inner.text)
     }
     const key = JSON.stringify(stale)
     if (key === doc.staleSent) return

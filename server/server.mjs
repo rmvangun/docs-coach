@@ -453,6 +453,8 @@ var openDoc = (request) => {
     coverTimer: void 0,
     isSaving: false,
     codeSources: /* @__PURE__ */ new Map(),
+    diagramTexts: /* @__PURE__ */ new Set(),
+    topicTexts: /* @__PURE__ */ new Map(),
     freshTimer: void 0,
     isFreshing: false,
     staleSent: ""
@@ -554,12 +556,36 @@ var review = async (doc, body) => {
   return true;
 };
 var scheduleFresh = (doc) => {
+  doc.staleSent = "";
   if (doc.freshTimer !== void 0) clearTimeout(doc.freshTimer);
   doc.freshTimer = setTimeout(() => void checkFresh(doc), FRESH_PAUSE_MS);
+};
+var followRefresh = (doc) => {
+  let isChanged = false;
+  for (const topic of doc.brief.topics) {
+    const old = doc.topicTexts.get(topic.id) ?? { code: topic.code?.text, mermaid: topic.mermaid };
+    doc.topicTexts.set(topic.id, old);
+    if (topic.code !== void 0 && old.code !== void 0 && !doc.draft.text.includes(topic.code.text)) {
+      const next = doc.draft.text.includes(old.code) ? old.code : [...doc.codeSources].find(([text, source]) => source === topic.source && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
+      if (next !== void 0) {
+        topic.code = { ...topic.code, text: next };
+        isChanged = true;
+      }
+    }
+    if (topic.mermaid !== void 0 && old.mermaid !== void 0 && !doc.draft.text.includes(topic.mermaid)) {
+      const next = doc.draft.text.includes(old.mermaid) ? old.mermaid : [...doc.codeSources].find(([text, source]) => source === topic.source && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
+      if (next !== void 0) {
+        topic.mermaid = next;
+        isChanged = true;
+      }
+    }
+  }
+  return isChanged;
 };
 var checkFresh = async (doc) => {
   doc.freshTimer = void 0;
   if (doc.isFreshing || doc.clients.size === 0) return;
+  if (followRefresh(doc)) send(doc, "state", stateOf(doc));
   const blocks = trackBlocks(
     insertedBlocks(doc.draft.scaffolds ?? []).filter((one) => doc.draft.text.includes(blockText(one))),
     doc.brief,
@@ -575,7 +601,9 @@ var checkFresh = async (doc) => {
     }
     for (const one of stale) {
       const inner = one.fresh === void 0 ? void 0 : insertedBlocks([one.fresh])[0];
-      if (inner !== void 0) doc.codeSources.set(inner.text, one.source);
+      if (inner === void 0) continue;
+      doc.codeSources.set(inner.text, one.source);
+      if (inner.kind === "mermaid") doc.diagramTexts.add(inner.text);
     }
     const key = JSON.stringify(stale);
     if (key === doc.staleSent) return;

@@ -16,10 +16,10 @@ import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
 import { readTemplate } from '../lib/template'
 import { COVER_SYSTEM, REVIEW_SYSTEM, coverPrompt, parseReview, reviewPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
-import { firstFree, isLocalPath, isUrl, type RawLink } from '../lib/links'
-import { noteProblem } from '../lib/notes'
+import { LINK_MAX, firstFree, isAnchor, isLocalPath, isUrl, knownLinks, type RawLink } from '../lib/links'
+import { noteProblem, type RawNote } from '../lib/notes'
 import { isUnder, realPathOf, resolvePath, type Look } from '../lib/paths'
-import { proseOf } from '../lib/text'
+import { proseOf, wordsOf } from '../lib/text'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
 
 type Dollar = EngineInterface
@@ -60,6 +60,19 @@ export const register: Register = on => {
                 description: 'The example doc that the new doc follows. The `heading` of each topic is a section header of it.',
                 properties: { source: { type: 'string', description: 'A file of the repository.' } },
                 required: ['source'],
+              },
+              links: {
+                type: 'array',
+                description:
+                  'URLs that the research found. When the person writes the name, the editor offers a link to the URL.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    text: { type: 'string', description: 'The name, 1 to 6 words, as the person would write it.' },
+                    url: { type: 'string', description: 'An https URL.' },
+                  },
+                  required: ['text', 'url'],
+                },
               },
               topics: {
                 type: 'array',
@@ -301,7 +314,8 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
     typeof request.paragraph !== 'string' ||
     typeof request.before !== 'string' ||
     typeof request.abs !== 'string' ||
-    !Array.isArray(request.linked)
+    !Array.isArray(request.linked) ||
+    !Array.isArray(request.headings)
   ) {
     throw new Error('The request is not valid.')
   }
@@ -309,6 +323,11 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
   if ('error' in place) throw new Error(place.error)
   const folder = place.real.slice(0, place.real.lastIndexOf('/')) || '/'
   const files = await folderFiles($, folder)
+  const headings = request.headings.filter(
+    (one): one is { text: string; slug: string } => typeof one?.text === 'string' && typeof one?.slug === 'string',
+  )
+  const linked = request.linked.filter((one): one is string => typeof one === 'string').slice(0, 40)
+  const known = [...(brief.brief.links ?? [])]
   const model: string = await $.session.model()
   const reply = await $.model.complete({
     model,
@@ -319,26 +338,62 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
       paragraph: request.paragraph,
       before: request.before,
       files,
-      linked: request.linked.filter((one): one is string => typeof one === 'string').slice(0, 40),
+      linked,
+      known,
+      wantNotes: request.wantNotes === true,
     }),
-    maxTokens: 600,
+    maxTokens: 1200,
     effort: 'low',
     timeoutMs: 40_000,
   })
   if (!reply.isAnswered) throw new Error('The model gave no answer.')
   const parsed = parseReview(reply.text)
-  const note = parsed.note !== null && noteProblem(parsed.note, request.paragraph) === undefined ? parsed.note : null
+  const notes: RawNote[] =
+    request.wantNotes === true ? parsed.notes.filter(one => noteProblem(one, request.paragraph) === undefined) : []
+  const candidates = [
+    ...knownLinks(request.paragraph, [...known, ...pathLinks(files, brief.brief.topics.map(one => one.source)), ...headingLinks(headings)]),
+    ...parsed.links,
+  ]
   const links: RawLink[] = []
-  for (const link of parsed.links) {
-    if (firstFree(request.paragraph, link.text) < 0 || request.linked.includes(link.text)) continue
-    if (await isReachable($, folder, link.url)) links.push(link)
+  for (const link of candidates) {
+    if (links.length >= LINK_MAX) break
+    if (links.some(one => one.text === link.text)) continue
+    if (firstFree(request.paragraph, link.text) < 0 || linked.includes(link.text)) continue
+    if (await isReachable($, folder, link.url, headings)) links.push(link)
   }
-  return { id: request.id, ok: true, kind: 'review', note, links }
+  return { id: request.id, ok: true, kind: 'review', notes, links }
 }
 
-// True when a URL answers with a 2xx status, or a path names a file that
-// exists in the doc's folder.
-const isReachable = async ($: Dollar, folder: string, url: string): Promise<boolean> => {
+// The files of the folder as names that the person may write: the path, and
+// the file name when it is the only one with that name.
+const pathLinks = (files: string[], sources: string[]): RawLink[] => {
+  const found: RawLink[] = []
+  const names = [...files.filter(one => !one.endsWith('/')), ...sources]
+  for (const path of names) {
+    if (!isLocalPath(path)) continue
+    found.push({ text: path, url: path })
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    if (name !== path && /\.\w+$/.test(name) && names.filter(one => one.endsWith(`/${name}`) || one === name).length === 1) {
+      found.push({ text: name, url: path })
+    }
+  }
+  return found
+}
+
+// A heading of the doc as a link to its section. A heading of one word is
+// too common to link.
+const headingLinks = (headings: { text: string; slug: string }[]): RawLink[] =>
+  headings.filter(one => wordsOf(one.text).length >= 2).map(one => ({ text: one.text, url: `#${one.slug}` }))
+
+// True when a URL answers with a 2xx status, a path names a file that
+// exists in the doc's folder, or an anchor names a heading of the doc.
+const isReachable = async (
+  $: Dollar,
+  folder: string,
+  url: string,
+  headings: { text: string; slug: string }[],
+): Promise<boolean> => {
+  if (isAnchor(url)) return headings.some(one => `#${one.slug}` === url)
   if (isUrl(url)) {
     try {
       const reply = await $.http.fetch(url, { timeoutMs: 6000 })

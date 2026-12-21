@@ -3,9 +3,9 @@
 // not call it.
 
 import { LINK_MAX, LINK_WORDS, readLinks, type RawLink } from './links'
-import { NOTE_MAX, QUOTE_WORDS, type RawNote } from './notes'
+import { MAX_VISIBLE, NOTE_KINDS, NOTE_MAX, QUOTE_WORDS, type RawNote } from './notes'
 import { SCAFFOLD_MARK } from './text'
-import type { Brief } from './types'
+import type { Brief, NoteKind } from './types'
 
 const TEXT_MAX = 12_000
 
@@ -53,19 +53,26 @@ export const coverPrompt = (brief: Brief, text: string): string =>
   [`Topics:\n${briefText(brief)}`, `Draft text (the person's own words):\n<<<\n${clip(text)}\n>>>`].join('\n\n')
 
 export const REVIEW_SYSTEM = [
-  'You read one paragraph of a draft that a person writes, and you leave at most one short',
-  'note in the margin. You also find names in the paragraph that a reader can follow to',
-  'learn more.',
+  'You read one paragraph of a draft that a person writes. You leave at most two short notes',
+  'in the margin about how the paragraph is phrased, and you find names in the paragraph',
+  'that a reader can follow to learn more.',
   '',
   'Reply with one JSON object and no other text:',
-  '{"note": {"text": "...", "quote": "..."} or null, "links": [{"text": "...", "url": "..."}]}',
+  '{"notes": [{"kind": "...", "text": "...", "quote": "...", "rephrase": "..."}], "links": [{"text": "...", "url": "..."}]}',
   '',
-  `"note.text" is at most ${NOTE_MAX} characters on one line. It asks a question or points to`,
-  'a problem: a claim that the reader cannot check, a word that is not clear, or a technical',
-  'detail that contradicts a fact of the list. It never gives a replacement sentence and never',
-  `copies more than ${QUOTE_WORDS} words in a row from the paragraph.`,
-  `"note.quote" is the exact words of the paragraph that the note is about, 1 to ${QUOTE_WORDS} words.`,
-  'Give "note": null when the paragraph is fine. Most paragraphs are fine.',
+  '"notes" lists the phrasing problems of the paragraph, worst first, or [] when the',
+  'paragraph reads well. Most paragraphs read well. Look for a long sentence, a run-on',
+  'sentence, an awkward or unclear word, the passive voice, a vague term, and a claim that',
+  'the reader cannot check.',
+  '"kind" is one of: long, run-on, word, passive, vague, claim, other.',
+  `"text" is at most ${NOTE_MAX} characters on one line. It says what is wrong, for example "This`,
+  'sentence has two ideas." It never gives replacement words and never copies more than',
+  `${QUOTE_WORDS} words in a row from the paragraph.`,
+  `"quote" is the exact words of the paragraph that the note is about, 1 to ${QUOTE_WORDS} words.`,
+  '"rephrase" is only for kind "long" or "run-on", for a sentence of 20 words or more. It is',
+  'the whole sentence, written again as one sentence on one line, in the same facts and the',
+  'same voice as the person, no longer than the original. It adds no fact, no link, and no',
+  'markup, and it keeps each `code span` as it is. Leave "rephrase" out for every other kind.',
   '',
   `"links": the first mention of a name that has a home page, docs, or a source repository:`,
   `software, a project, a product, a standard, or a file of the repository. "text" is the exact`,
@@ -73,6 +80,8 @@ export const REVIEW_SYSTEM = [
   'a file of the repository its path from the list of files. Give only a URL that you know',
   `is correct. Give ${LINK_MAX} links or fewer, none in a name already linked, and [] when`,
   'there is nothing to link.',
+  '',
+  'When the prompt says "Notes: none", give "notes": [].',
 ].join('\n')
 
 export type ReviewInput = {
@@ -83,6 +92,10 @@ export type ReviewInput = {
   before: string
   files: string[]
   linked: string[]
+  // URLs that the research pass knows, to link when the paragraph names them.
+  known: RawLink[]
+  // False when the board of notes is full.
+  wantNotes: boolean
 }
 
 export const reviewPrompt = (input: ReviewInput): string =>
@@ -90,31 +103,40 @@ export const reviewPrompt = (input: ReviewInput): string =>
     `File: ${input.path}`,
     `Topics and facts of the repository:\n${briefText(input.brief)}`,
     `Files of the repository:\n${list(input.files)}`,
+    `URLs that the research found:\n${list(input.known.map(one => `${one.text}: ${one.url}`))}`,
     `Names already linked:\n${list(input.linked)}`,
+    input.wantNotes ? 'Notes: up to two' : 'Notes: none',
     `Text before the paragraph:\n<<<\n${input.before.slice(-2000)}\n>>>`,
     `Paragraph:\n<<<\n${input.paragraph}\n>>>`,
   ].join('\n\n')
 
-export type Review = { note: RawNote | null; links: RawLink[] }
+export type Review = { notes: RawNote[]; links: RawLink[] }
 
-// Reads the model's reply to a review. Gives no note and no links when
-// the reply is not valid.
+const readNote = (value: unknown): RawNote | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { text, quote, kind, rephrase } = value as Record<string, unknown>
+  if (typeof text !== 'string' || typeof quote !== 'string') return undefined
+  const note: RawNote = { text, quote }
+  if (typeof kind === 'string' && (NOTE_KINDS as string[]).includes(kind)) note.kind = kind as NoteKind
+  if (typeof rephrase === 'string') note.rephrase = rephrase
+  return note
+}
+
+// Reads the model's reply to a review. Gives no notes and no links when
+// the reply is not valid. A reply with one `note` instead of `notes` is
+// read too.
 export const parseReview = (reply: string): Review => {
   const start = reply.indexOf('{')
   const end = reply.lastIndexOf('}')
-  if (start < 0 || end <= start) return { note: null, links: [] }
+  if (start < 0 || end <= start) return { notes: [], links: [] }
   let value: unknown
   try {
     value = JSON.parse(reply.slice(start, end + 1))
   } catch {
-    return { note: null, links: [] }
+    return { notes: [], links: [] }
   }
   const body = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
-  const note = body.note
-  let found: RawNote | null = null
-  if (typeof note === 'object' && note !== null) {
-    const { text, quote } = note as Record<string, unknown>
-    if (typeof text === 'string' && typeof quote === 'string') found = { text, quote }
-  }
-  return { note: found, links: readLinks(body.links) }
+  const raw = Array.isArray(body.notes) ? body.notes : body.note === undefined ? [] : [body.note]
+  const notes = raw.slice(0, MAX_VISIBLE).map(readNote).filter((one): one is RawNote => one !== undefined)
+  return { notes, links: readLinks(body.links) }
 }

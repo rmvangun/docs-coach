@@ -6,6 +6,13 @@ description: Opens the Docs Coach editor on a Markdown file that the person writ
 The person writes the text. You research and brief the coach. Do not write
 or edit the draft.
 
+The coach offers four things, each as a ghost that the person sees first
+and applies with the accept key: a section header, a block from the source
+file (also under a paragraph that leads in to it, such as "run:"), a link,
+and a rephrase of one long or run-on sentence. A note about
+wording names the problem and gives no replacement words. After the person
+answers a question, the coach moves to the next open topic.
+
 1. Find the file. Use the path that the person gave. When they gave none,
    ask for one. The file MUST be in a working folder of this session. The
    `write_open` tool refuses any other path.
@@ -28,6 +35,11 @@ or edit the draft.
    - `code`: a block that you copy word for word from the source file, with
      its `lang`. The tool refuses code that is not in the file.
    - `ask`: the question to put to the person, in plain words.
+   Add `links` at the top level of the brief when the document is likely
+   to name pages that have a URL: a list of `{text, url}`, where `text` is
+   1 to 6 words and `url` is an `https` URL. The coach shows a ghost link
+   when the person writes those words, after it checks that the URL
+   answers with a 2xx status.
 4. When the document follows an example in the repository, such as a
    blueprint doc, set `template.source` in the brief to the path of that
    example. The tool reads its `##` to `####` headers. Each topic

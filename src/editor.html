@@ -48,7 +48,8 @@
   .cm-editor .cm-lintRange.cm-grammar { text-decoration: underline wavy var(--grammar); text-underline-offset: 4px; }
   .cm-tooltip-lint .cm-diagnostic { padding: 6px 10px; border-left: 3px solid var(--spell); margin: 0; }
   .cm-tooltip-lint .cm-diagnostic-info { border-left-color: var(--grammar); }
-  .cm-spell-hint { margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .cm-tooltip-lint .cm-diagnosticAction { margin: 4px 4px 0 0; }
+  .cm-tooltip-lint .cm-diagnosticAction:first-of-type::after { content: 'Tab'; margin-left: 6px; padding: 0 4px; font-size: .8em; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
   .cm-note-quote { text-decoration: underline wavy var(--warn); text-underline-offset: 4px; }
   .ghost { margin: 14px 0 0 6px; padding: 10px 12px; border: 1px dashed var(--muted); border-radius: 8px; opacity: .65; cursor: pointer; }
   .ghost pre { margin: 0; white-space: pre-wrap; font: 13px/1.55 var(--mono); }
@@ -56,6 +57,12 @@
   .wc-ghost-text { white-space: pre-wrap; }
   .wc-codeblock-ghost { padding: 8px 10px; background: var(--surface); border-radius: 6px; overflow-x: auto; }
   .ghost-hint { margin-top: 6px; font-size: 11px; color: var(--muted); }
+  .ghost-rephrase { margin: 6px 0 6px 6px; }
+  .ghost-label { margin-bottom: 4px; font-size: 11px; color: var(--muted); }
+  .cm-link-ghost { color: var(--accent); border-bottom: 1px dashed var(--accent); cursor: pointer; }
+  .cm-link-ghost::before { content: '['; opacity: .6; }
+  .cm-link-ghost::after { content: '](' attr(data-url) ')'; opacity: .6; font-size: .85em; }
+  .cm-ask { color: var(--muted); font-style: italic; }
   .ghost-selected { opacity: 1; border-style: solid; border-color: var(--accent); }
   /* The live preview. It styles the text and adds no text of its own, except
      the bullet and the checkbox in place of their marks. */
@@ -86,7 +93,6 @@
   .wc-diagram-message { font-size: 12px; color: var(--warn); }
   aside { overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 22px; background: var(--surface); }
   aside h2.cap { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .question-text { font-size: 17px; line-height: 1.4; margin: 0 0 6px; }
   .meta { margin: 2px 0 6px; font-size: 11px; color: var(--muted); }
   .topics { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .topic { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
@@ -115,9 +121,9 @@
 <main>
   <div id="editor"></div>
   <aside>
-    <section id="question"></section>
     <section id="coverage"></section>
     <section id="notes"></section>
+    <section id="links"></section>
   </aside>
 </main>
 <script type="module">/*BUNDLE*/</script>

@@ -31,13 +31,17 @@ export type Request =
       paragraph: string
       before: string
       linked: string[]
+      // The headings of the doc, for links to a section.
+      headings: { text: string; slug: string }[]
+      // False when the board of notes is full: the coach then reads for links only.
+      wantNotes: boolean
     }
   | { id: string; kind: 'save'; abs: string; text: string }
 
 export type Answer =
   | { id: string; ok: false; error: string }
   | { id: string; ok: true; kind: 'coverage'; topics: unknown[] }
-  | { id: string; ok: true; kind: 'review'; note: RawNote | null; links: RawLink[] }
+  | { id: string; ok: true; kind: 'review'; notes: RawNote[]; links: RawLink[] }
   | { id: string; ok: true; kind: 'save' }
 
 export const spoolDir = (root: string, session: string): string => `${root}/spool/${session}`

@@ -1,15 +1,16 @@
-// Applies the reply to a review: one note on the board and the links that
-// the coach found. A reply waits while the caret is in the paragraph that
-// it is about, and it is dropped when the paragraph changed.
+// Applies the reply to a review: the notes for the board and the link
+// suggestions that the coach found. A reply waits while the caret is in the
+// paragraph that it is about, and it is dropped when the paragraph changed.
+// A link shows as a ghost over the person's words; the accept key applies it.
 
 import type { EditorView } from '@codemirror/view'
 
 import { firstFree, isLinkable, type RawLink } from '../../lib/links'
 import { makeNote, type RawNote } from '../../lib/notes'
 import { paragraphAt } from '../../lib/text'
-import { addNoteEffect, linkSpec } from './core'
+import { addLinkEffect, addNoteEffect } from './core'
 
-export type ReviewReply = { paragraph: string; note: RawNote | null; links: RawLink[] }
+export type ReviewReply = { paragraph: string; notes: RawNote[]; links: RawLink[] }
 
 // Returns true when the reply is done: used, or dropped. Returns false
 // when it has to wait for the caret to leave the paragraph.
@@ -22,16 +23,15 @@ export const applyReview = (view: EditorView, reply: ReviewReply, id: string): b
   const range = paragraphAt(doc, start)
   if (head >= range.start && head <= Math.max(range.end, end)) return false
 
-  if (reply.note !== null) {
-    const note = makeNote(id, reply.note, doc, start)
+  reply.notes.forEach((raw, index) => {
+    const note = makeNote(`${id}-${index}`, raw, doc, start)
     if (typeof note !== 'string') view.dispatch({ effects: addNoteEffect.of(note) })
-  }
-  for (const link of reply.links) {
+  })
+  reply.links.forEach((link, index) => {
     const text = view.state.doc.toString()
     const from = firstFree(text, link.text, start, start + reply.paragraph.length)
-    if (from < 0 || !isLinkable(text, from, from + link.text.length)) continue
-    view.dispatch(linkSpec(from, from + link.text.length, link.url))
-    break
-  }
+    if (from < 0 || !isLinkable(text, from, from + link.text.length)) return
+    view.dispatch({ effects: addLinkEffect.of({ id: `${id}-l${index}`, from, to: from + link.text.length, url: link.url }) })
+  })
   return true
 }

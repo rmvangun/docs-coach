@@ -2,11 +2,13 @@
 // repository and gives to the editor. This module checks its shape and
 // builds the text blocks that the editor offers.
 
+import { isUrl, readLinks } from './links'
 import { MAX_TEMPLATE_HEADINGS } from './template'
 import type { Brief, Code, Level, Template, Topic } from './types'
 
 export const MAX_TOPICS = 12
 export const MAX_FACTS = 6
+export const MAX_KNOWN_LINKS = 40
 export const MAX_CODE_LINES = 40
 export const MAX_CODE_CHARS = 2000
 
@@ -41,6 +43,15 @@ export const parseBrief = (input: unknown): BriefResult => {
     const checked = parseTemplate(input.template)
     if (typeof checked === 'string') return bad(checked)
     template = checked
+  }
+  let links: Brief['links']
+  if (input.links !== undefined) {
+    if (!Array.isArray(input.links) || input.links.length > MAX_KNOWN_LINKS) {
+      return bad(`\`brief.links\` must be a list of at most ${MAX_KNOWN_LINKS} entries.`)
+    }
+    const read = readLinks(input.links, MAX_KNOWN_LINKS).filter(one => isUrl(one.url))
+    if (read.length !== input.links.length) return bad('`brief.links` must hold `text` (1 to 6 words) and an `https` `url`.')
+    links = read
   }
   if (input.topics.length === 0) return bad('`brief.topics` is empty.')
   if (input.topics.length > MAX_TOPICS) return bad(`\`brief.topics\` has more than ${MAX_TOPICS} topics.`)
@@ -101,7 +112,10 @@ export const parseBrief = (input: unknown): BriefResult => {
     topics.push(found)
   }
   if (template !== undefined && template.headings.length > 0) topics.sort((a, b) => placeOf(template, a) - placeOf(template, b))
-  return { isValid: true, brief: template === undefined ? { topics } : { topics, template } }
+  const brief: Brief = { topics }
+  if (template !== undefined) brief.template = template
+  if (links !== undefined && links.length > 0) brief.links = links
+  return { isValid: true, brief }
 }
 
 // Where a topic goes in the template: the place of its header. A topic with

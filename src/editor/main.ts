@@ -11,14 +11,13 @@ import { EditorView, drawSelection, keymap } from '@codemirror/view'
 import { codeColors, markdownLanguage } from './languages'
 import { preview, setTheme } from './preview'
 import { grammar } from './grammar'
-import { spelling } from './spelling'
+import { setAddWord, spelling } from './spelling'
 import { applyKnownLinks, applyReview, type ReviewReply } from './review'
 import { applyStale, staleField, type StaleReply } from './stale'
 import {
   accept,
   acceptGhost,
   askDecorations,
-  sectionMarks,
   dismissLinkEffect,
   dismissNoteEffect,
   editRules,
@@ -82,6 +81,12 @@ const post = async (path: string, body: unknown): Promise<Record<string, unknown
   return (await reply.json()) as Record<string, unknown>
 }
 
+setAddWord(async word => {
+  const answer = await post('/api/word', { word })
+  if (answer.ok !== true || !Array.isArray(answer.words)) throw new Error('The word was not added.')
+  return answer.words.filter((one): one is string => typeof one === 'string')
+})
+
 type DocState = {
   path: string
   text: string
@@ -91,6 +96,7 @@ type DocState = {
   scaffolds?: string[]
   isRework?: boolean
   rework?: Rework | null
+  words?: string[]
   isSaved: boolean
 }
 
@@ -100,6 +106,7 @@ const modelFrom = (state: DocState): Model => ({
   skippedQuestions: state.skippedQuestions,
   isRework: state.isRework === true,
   rework: state.rework ?? undefined,
+  words: state.words ?? [],
 })
 
 // ---- the state of the page ----------------------------------------------
@@ -427,7 +434,6 @@ const start = async (): Promise<void> => {
         staleField,
         linksField,
         askDecorations,
-        sectionMarks,
         editRules(refuse),
         history(),
         drawSelection(),

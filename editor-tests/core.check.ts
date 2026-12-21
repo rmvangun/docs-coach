@@ -35,7 +35,6 @@ import {
   rephraseSpec,
   scaffoldSpec,
   scaffoldsField,
-  sectionMarks,
   selectGhost,
   setModel,
   type Model,
@@ -668,42 +667,10 @@ describe('rework', () => {
     sections: [],
   }
   const made = (model: Partial<Model>): Harness => {
-    const first = EditorState.create({ doc, extensions: [modelField, sectionMarks, editRules(() => {}), history()] })
+    const first = EditorState.create({ doc, extensions: [modelField, editRules(() => {}), history()] })
     const full = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [], ...model }
     return { state: first.update({ effects: setModel.of(full) }).state, refused: [] }
   }
-  const marks = (h: Harness): { at: number; text: string }[] => {
-    const found: { at: number; text: string }[] = []
-    for (const source of h.state.facet(EditorView.decorations)) {
-      if (typeof source === 'function') continue
-      const cursor = source.iter()
-      for (; cursor.value !== null; cursor.next()) {
-        const widget = cursor.value.spec.widget as { text?: string } | undefined
-        if (widget?.text !== undefined) found.push({ at: cursor.from, text: widget.text })
-      }
-    }
-    return found
-  }
-
-  test('a heading that covers a topic gets a mark at the end of its line', () => {
-    const h = made({ isRework: true, rework })
-    assert.deepEqual(marks(h), [{ at: doc.indexOf('## Install') + '## Install'.length, text: 'Covers: Install; Covers in part: Use' }])
-  })
-
-  test('a doc with no result has no mark, and the mark follows the heading while the person types', () => {
-    assert.deepEqual(marks(made({ isRework: true })), [])
-    const h = made({ isRework: true, rework })
-    apply(h, { changes: { from: doc.indexOf('A short'), insert: 'More. ' }, annotations: Transaction.userEvent.of('input.type') })
-    assert.equal(marks(h).length, 1)
-    apply(h, { changes: { from: doc.indexOf('Install') + 'More. '.length, insert: 'x' }, annotations: Transaction.userEvent.of('input.type') })
-    assert.deepEqual(marks(h), [])
-  })
-
-  test('the marks add no text to the draft', () => {
-    const h = made({ isRework: true, rework })
-    assert.equal(h.state.doc.toString(), doc)
-  })
-
   test('a partly covered topic keeps its question only in rework', () => {
     const statuses = [{ ...open('install'), state: 'covered' as const }, { ...open('use'), state: 'partly' as const }]
     assert.equal(questionOf(made({ statuses }).state), undefined)

@@ -38,7 +38,7 @@ import { paragraphAt } from '../../lib/text'
 import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
-import { labelsFor, type Rework } from '../../lib/rework'
+import { type Rework } from '../../lib/rework'
 import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
@@ -61,6 +61,8 @@ export type Model = {
   skippedQuestions: string[]
   isRework?: boolean
   rework?: Rework
+  // The words of the word list of the repository.
+  words?: string[]
 }
 
 export const setModel = StateEffect.define<Model>()
@@ -675,41 +677,4 @@ export const askDecorations = StateField.define<DecorationSet>({
     return Decoration.set([Decoration.widget({ widget: new AskWidget(question.id, question.text), side: 1 }).range(tr.state.selection.main.head)])
   },
   provide: field => EditorView.decorations.from(field),
-})
-
-// ---- the topic of a section, in the margin -------------------------------
-
-class CoversWidget extends WidgetType {
-  constructor(readonly text: string) {
-    super()
-  }
-
-  eq(other: CoversWidget): boolean {
-    return other.text === this.text
-  }
-
-  toDOM(): HTMLElement {
-    const node = document.createElement('span')
-    node.className = 'cm-covers'
-    node.append(this.text)
-    return node
-  }
-
-  ignoreEvent(): boolean {
-    return true
-  }
-}
-
-// After the heading of a section that covers a topic, a quiet mark names
-// the topic. It adds no text to the draft.
-export const sectionMarks = EditorView.decorations.compute(['doc', modelField], state => {
-  const model = state.field(modelField)
-  if (model.rework === undefined) return Decoration.none
-  const marks = labelsFor(model.rework, model.brief, state.doc.toString()).filter(
-    mark => mark.line >= 1 && mark.line <= state.doc.lines,
-  )
-  return Decoration.set(
-    marks.map(mark => Decoration.widget({ widget: new CoversWidget(mark.text), side: 1 }).range(state.doc.line(mark.line).to)),
-    true,
-  )
 })

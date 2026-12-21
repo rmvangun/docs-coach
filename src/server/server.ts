@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { parseBrief } from '../../lib/brief'
 import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
 import { blockText, insertedBlocks, trackBlocks, type Staleness } from '../../lib/fresh'
+import { isValidWord } from '../../lib/words'
 import { startDraft, type Draft } from '../../lib/draft'
 import { TRIED_MAX, headingsOf } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
@@ -121,6 +122,8 @@ type Doc = {
   isRework: boolean
   // The last result of the reading, for a doc in rework mode.
   rework: Rework | undefined
+  // The words of the word list of the repository.
+  words: string[]
   isScanning: boolean
   isRescan: boolean
 }
@@ -168,6 +171,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     staleSent: '',
     isRework: false,
     rework: undefined,
+    words: [],
     isScanning: false,
     isRescan: false,
   }
@@ -176,6 +180,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
   if (old !== undefined && old.draft.baseHash !== draft.baseHash) doc.lastChecked = ''
   doc.isRework = isRework(fileText ?? '')
   if (!doc.isRework) doc.rework = undefined
+  doc.words = Array.isArray(request.words) ? request.words.filter(isValidWord) : []
   doc.path = request.path
   doc.brief = parsed.brief
   doc.draft = draft
@@ -195,6 +200,7 @@ const stateOf = (doc: Doc) => ({
   scaffolds: doc.draft.scaffolds ?? [],
   isRework: doc.isRework,
   rework: doc.rework ?? null,
+  words: doc.words,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
 })
 
@@ -432,6 +438,17 @@ const save = async (doc: Doc, text: string): Promise<{ ok: true } | { ok: false;
   }
 }
 
+// ---- word list ----------------------------------------------------------
+
+const addToWordList = async (doc: Doc, word: string): Promise<{ ok: true; words: string[] } | { ok: false; error: string }> => {
+  if (!isValidWord(word)) return { ok: false, error: 'The word is not valid.' }
+  const answer = await ask({ id: newId('word'), kind: 'word', abs: doc.abs, word }, WAIT_SAVE_MS)
+  if (!answer.ok) return { ok: false, error: answer.error }
+  if (answer.kind !== 'word') return { ok: false, error: 'The answer is not valid.' }
+  doc.words = answer.words
+  return { ok: true, words: doc.words }
+}
+
 // ---- http ---------------------------------------------------------------
 
 class BodyTooBig extends Error {}
@@ -592,6 +609,10 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (url.pathname === '/api/save') {
     if (!isString(body.text)) return deny(400, 'text is required.')
     return json(res, 200, await save(doc, body.text))
+  }
+  if (url.pathname === '/api/word') {
+    if (!isString(body.word) || !isValidWord(body.word)) return deny(400, 'A valid word is required.')
+    return json(res, 200, await addToWordList(doc, body.word))
   }
   deny(404, 'Not found.')
 }

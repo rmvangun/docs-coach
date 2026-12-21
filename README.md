@@ -1,7 +1,7 @@
 # Docs Coach
 
 Docs Coach is a Claude Code plugin. It opens a live editor on your
-machine, where you write a section of a document in your own words. A
+machine, where you write a section of a document. A
 coach next to the editor asks questions, tracks what the document still
 has to cover, and leaves short notes. You write the text. The accept key adds only a
 section header, a block from the repository, a link, or a rephrase of one
@@ -114,6 +114,13 @@ Tab with the caret in the paragraph or in the blank line under it, or
 click the ghost twice, to add it. One undo removes it. The block is a
 verbatim part of a repository file, so the coach does not write commands.
 
+### Copy, cut, paste, and drop
+
+Copy, cut, paste, and drop work as in any editor, with the keyboard, the
+context menu, or the mouse. You can paste text from the draft or from
+another place, with no length limit. One undo removes a whole paste. The
+coach reads pasted text as it reads typed text.
+
 ### Rework mode
 
 When the file already has body text, the coach reads it against the
@@ -145,8 +152,10 @@ ghost blocks, and the accept key work as for a new draft.
 
 ### What the editor refuses
 
-The editor takes text that you type. It refuses paste and drop, and it
-shows a short message. This keeps the words in the draft your own.
+The editor refuses any change that does not come from your own input:
+typing, deleting, cut, paste, drop, undo, redo, or a line break. The
+plugin cannot write text in the draft in any other way. The accept key
+adds a block, and a checked link adds markup only.
 
 ### Save
 

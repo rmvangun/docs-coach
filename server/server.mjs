@@ -198,6 +198,37 @@ var markHeadings = (statuses, brief, doc) => statuses.map((status) => {
 });
 var setSkipped = (statuses, id, skipped) => statuses.map((status) => status.id === id ? { ...status, skipped } : status);
 
+// lib/paths.ts
+var draftName = (path3) => {
+  const readable = path3.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-120);
+  return `${readable || "draft"}-${hashText(path3)}`;
+};
+var hashText = (text) => {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+};
+
+// lib/draft.ts
+var isFresh = (draft, fileText) => draft.baseHash === hashText(fileText ?? "");
+var startDraft = (abs, brief, fileText, kept) => {
+  const base = kept !== void 0 && isFresh(kept, fileText) ? kept : void 0;
+  const text = base?.text ?? fileText ?? "";
+  return {
+    abs,
+    baseHash: hashText(fileText ?? ""),
+    text,
+    brief,
+    statuses: markHeadings(initStatuses(brief, base?.statuses ?? []), brief, text),
+    skippedQuestions: base?.skippedQuestions ?? [],
+    tried: base?.tried ?? [],
+    scaffolds: base?.scaffolds ?? []
+  };
+};
+
 // lib/notes.ts
 var MAX_VISIBLE = 2;
 var GATE = { minGapMs: 2e4, windowMs: 10 * 6e4, maxPerWindow: 6 };
@@ -224,20 +255,6 @@ var NoteGate = class {
   }
 };
 
-// lib/paths.ts
-var draftName = (path3) => {
-  const readable = path3.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-120);
-  return `${readable || "draft"}-${hashText(path3)}`;
-};
-var hashText = (text) => {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-};
-
 // src/server/store.ts
 import fs from "node:fs";
 import path from "node:path";
@@ -251,8 +268,7 @@ var readDraft = (dir, abs, fileText) => {
   try {
     const value = JSON.parse(fs.readFileSync(draftFile(dir, abs), "utf8"));
     if (!isDraft(value) || value.abs !== abs) return void 0;
-    if (value.baseHash !== hashText(fileText ?? "")) return void 0;
-    return value;
+    return isFresh(value, fileText) ? value : void 0;
   } catch {
     return void 0;
   }
@@ -333,19 +349,7 @@ var openDoc = (request) => {
   const key = draftName(request.abs);
   const old = docs.get(key);
   const fileText = request.text;
-  const kept = old?.draft ?? readDraft(DATA, request.abs, fileText);
-  const draft = {
-    abs: request.abs,
-    baseHash: hashText(fileText ?? ""),
-    text: kept?.text ?? fileText ?? "",
-    brief: parsed.brief,
-    statuses: initStatuses(parsed.brief, kept?.statuses ?? []),
-    skippedQuestions: kept?.skippedQuestions ?? [],
-    tried: kept?.tried ?? [],
-    scaffolds: kept?.scaffolds ?? []
-  };
-  if (old !== void 0 && old.draft.baseHash !== draft.baseHash) draft.text = fileText ?? "";
-  draft.statuses = markHeadings(draft.statuses, parsed.brief, draft.text);
+  const draft = startDraft(request.abs, parsed.brief, fileText, old?.draft ?? readDraft(DATA, request.abs, fileText));
   const doc = old ?? {
     key,
     path: request.path,
@@ -360,6 +364,7 @@ var openDoc = (request) => {
     coverTimer: void 0,
     isSaving: false
   };
+  if (old !== void 0 && old.draft.baseHash !== draft.baseHash) doc.lastChecked = "";
   doc.path = request.path;
   doc.brief = parsed.brief;
   doc.draft = draft;

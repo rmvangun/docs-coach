@@ -11,13 +11,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { parseBrief } from '../../lib/brief'
-import { applyCoverage, initStatuses, markHeadings, setSkipped } from '../../lib/coverage'
+import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
+import { startDraft, type Draft } from '../../lib/draft'
 import { GATE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
 import { proseOf, withoutScaffolds } from '../../lib/text'
 import type { Brief, TopicStatus } from '../../lib/types'
-import { readDraft, writeDraft, type Draft } from './store'
+import { readDraft, writeDraft } from './store'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = process.env.CLAUDE_PLUGIN_ROOT ?? path.resolve(HERE, '..')
@@ -119,20 +120,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
   const key = draftName(request.abs)
   const old = docs.get(key)
   const fileText = request.text
-  const kept = old?.draft ?? readDraft(DATA, request.abs, fileText)
-  const draft: Draft = {
-    abs: request.abs,
-    baseHash: hashText(fileText ?? ''),
-    text: kept?.text ?? fileText ?? '',
-    brief: parsed.brief,
-    statuses: initStatuses(parsed.brief, kept?.statuses ?? []),
-    skippedQuestions: kept?.skippedQuestions ?? [],
-    tried: kept?.tried ?? [],
-    scaffolds: kept?.scaffolds ?? [],
-  }
-  // The file changed outside the editor since the doc was open: start again from the file.
-  if (old !== undefined && old.draft.baseHash !== draft.baseHash) draft.text = fileText ?? ''
-  draft.statuses = markHeadings(draft.statuses, parsed.brief, draft.text)
+  const draft = startDraft(request.abs, parsed.brief, fileText, old?.draft ?? readDraft(DATA, request.abs, fileText))
   const doc: Doc = old ?? {
     key,
     path: request.path,
@@ -147,6 +135,9 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     coverTimer: undefined,
     isSaving: false,
   }
+  // A new base text needs a new coverage check, even when the text is the
+  // same as the text that the last check read.
+  if (old !== undefined && old.draft.baseHash !== draft.baseHash) doc.lastChecked = ''
   doc.path = request.path
   doc.brief = parsed.brief
   doc.draft = draft

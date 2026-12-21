@@ -27,18 +27,18 @@ working folder of the session. The file may not exist yet.
 2. Claude opens the editor in the Browser pane. The editor is a Markdown
    editor on the left (60% of the width). The coach column is on the right
    (40%).
-3. You write. The coach column shows one question at a time, the list of
-   topics with their state, and at most two notes.
+3. You write. The editor shows one question at a time in faint type on the
+   blank line of a new paragraph. The coach column shows the list of topics
+   with their state, and at most two notes.
 
-### The coach column
+### The question and the coach column
 
 - **Question.** The coach asks one question at a time and keeps it until
   you answer it or skip it. Deleting a sentence does not remove a question.
-  You answer in your own words, in the draft. When your text answers the
-  question, the next open question appears with no key press. When you
-  start a new paragraph (a blank line after a blank line) and no question
-  is open, the coach asks one for that paragraph, and the editor shows it
-  in faint type on the blank line.
+  When you start a new paragraph (a blank line after a blank line), the
+  editor shows the open question in faint type on the blank line, with a
+  Skip button. You answer in your own words, in the draft. When your text
+  answers the question, the next open question appears with no key press.
 - **Coverage.** After you pause, the coach checks each topic against the
   draft. A topic is open, partly covered, covered, or marked for a check
   when the text seems to contradict the facts in the repository. Press

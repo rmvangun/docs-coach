@@ -437,20 +437,36 @@ export const notesField = StateField.define<Note[]>({
 
 // ---- the question on a new paragraph -------------------------------------
 
+// The Skip button of the inline question sends this event from the editor
+// element. The page posts the skip to the server.
+export const ASK_SKIP = 'docs-coach:skip-question'
+
 class AskWidget extends WidgetType {
-  constructor(readonly text: string) {
+  constructor(
+    readonly id: string,
+    readonly text: string,
+  ) {
     super()
   }
 
   eq(other: AskWidget): boolean {
-    return other.text === this.text
+    return other.id === this.id && other.text === this.text
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const node = document.createElement('span')
     node.className = 'cm-ask'
-    node.setAttribute('aria-hidden', 'true')
-    node.textContent = this.text
+    node.append(this.text)
+    const skip = document.createElement('button')
+    skip.type = 'button'
+    skip.className = 'cm-ask-skip'
+    skip.textContent = 'Skip'
+    skip.addEventListener('mousedown', event => event.preventDefault())
+    skip.addEventListener('click', () => {
+      view.dom.dispatchEvent(new CustomEvent(ASK_SKIP, { detail: this.id }))
+      view.focus()
+    })
+    node.append(skip)
     return node
   }
 
@@ -474,7 +490,7 @@ export const askDecorations = StateField.define<DecorationSet>({
     if (!isNewParagraph(tr.state)) return Decoration.none
     const question = questionOf(tr.state)
     if (question === undefined) return Decoration.none
-    return Decoration.set([Decoration.widget({ widget: new AskWidget(question.text), side: 1 }).range(tr.state.selection.main.head)])
+    return Decoration.set([Decoration.widget({ widget: new AskWidget(question.id, question.text), side: 1 }).range(tr.state.selection.main.head)])
   },
   provide: field => EditorView.decorations.from(field),
 })

@@ -16,6 +16,7 @@ import { applyReview, type ReviewReply } from './review'
 import {
   accept,
   acceptGhost,
+  ASK_SKIP,
   askDecorations,
   dismissLinkEffect,
   dismissNoteEffect,
@@ -27,7 +28,6 @@ import {
   linksField,
   modelField,
   notesField,
-  questionOf,
   rephraseId,
   rephraseSpec,
   scaffoldsField,
@@ -174,29 +174,6 @@ const renderStatus = (): void => {
   byId('save').textContent = isSaved ? 'Saved' : 'Save to file'
 }
 
-const renderQuestion = (): void => {
-  const box = byId('question')
-  box.replaceChildren()
-  const question = questionOf(view.state)
-  const model = modelOf()
-  if (question === undefined) {
-    box.append(el('h2', 'cap', 'Question'))
-    box.append(el('p', undefined, model.brief.topics.length === 0 ? 'Waiting for the research.' : 'No question is left.'))
-    return
-  }
-  box.append(el('h2', 'cap', 'Question'))
-  box.append(el('p', 'question-text', question.text))
-  const topic = model.brief.topics.find(one => one.id === question.topicId)
-  if (topic !== undefined) box.append(el('p', 'meta', `From ${topic.source}`))
-  box.append(
-    button('Skip question', () => {
-      void post('/api/question', { id: question.id, skipped: true }).then(reply => {
-        view.dispatch({ effects: setModel.of({ ...modelOf(), skippedQuestions: reply.skippedQuestions as string[] }) })
-      })
-    }),
-  )
-}
-
 const renderCoverage = (): void => {
   const box = byId('coverage')
   box.replaceChildren()
@@ -296,7 +273,6 @@ const renderLinks = (): void => {
 }
 
 const renderAll = (): void => {
-  renderQuestion()
   renderCoverage()
   renderNotes()
   renderLinks()
@@ -459,6 +435,12 @@ const start = async (): Promise<void> => {
     effects: [setTheme.of(themeOf()), setScaffolds.of(state.scaffolds ?? []), setModel.of({ brief: state.brief, statuses: state.statuses, skippedQuestions: state.skippedQuestions })],
   })
   byId('save').addEventListener('click', () => void saveFile())
+  view.dom.addEventListener(ASK_SKIP, event => {
+    const id = (event as CustomEvent<string>).detail
+    void post('/api/question', { id, skipped: true }).then(reply => {
+      view.dispatch({ effects: setModel.of({ ...modelOf(), skippedQuestions: reply.skippedQuestions as string[] }) })
+    })
+  })
   renderAll()
   connect()
 }

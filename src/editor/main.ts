@@ -411,7 +411,7 @@ const start = async (): Promise<void> => {
             let at = 0
             let isBreakOnly = true
             update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
-              at = fromB
+              at = toB
               if (toA > fromA || toB === fromB || inserted.toString().trim() !== '') isBreakOnly = false
             })
             // A line break leaves the paragraph that the person was in as the one to read.

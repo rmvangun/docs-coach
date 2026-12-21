@@ -473,8 +473,17 @@ const editsOf = (tr: Transaction): Edit[] => {
   return edits
 }
 
+// A paste, a drop, and a cut are each their own undo step, so that one undo
+// removes the whole paste even when the person types right after it.
+const ownStep = EditorState.transactionExtender.of(tr =>
+  tr.docChanged && /^(input\.paste|input\.drop|move\.drop|delete\.cut)/.test(tr.annotation(Transaction.userEvent) ?? '')
+    ? { annotations: isolateHistory.of('full') }
+    : null,
+)
+
 // The filter. `onRefuse` gets the reason, to show to the person.
-export const editRules = (onRefuse: Refuse) =>
+export const editRules = (onRefuse: Refuse) => [
+  ownStep,
   EditorState.transactionFilter.of(tr => {
     if (!tr.docChanged) return tr
     const mark = tr.annotation(markOf)
@@ -491,7 +500,8 @@ export const editRules = (onRefuse: Refuse) =>
     if (verdict.isAllowed) return tr
     onRefuse(verdict.reason)
     return []
-  })
+  }),
+]
 
 // Gives what the editor offers for a marked change, as the edit rules read it.
 const offeredFor = (state: EditorState, mark: Mark, id: string | undefined): Offered | undefined => {

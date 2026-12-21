@@ -76,26 +76,76 @@ describe('typing and refused changes', () => {
     assert.deepEqual(h.refused, [])
   })
 
-  test('a paste is refused and the text stays', () => {
+  test('a paste and a drop are allowed, with any text', () => {
     const h = make('Hello')
     apply(h, { changes: { from: 5, insert: ' pasted text' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.toString(), 'Hello pasted text')
+    apply(h, { changes: { from: 0, insert: 'x' }, annotations: Transaction.userEvent.of('input.drop') })
+    assert.equal(h.state.doc.toString(), 'xHello pasted text')
+    const long = 'Word. '.repeat(5000)
+    apply(h, { changes: { from: 0, insert: long }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.length, long.length + 'xHello pasted text'.length)
+    assert.deepEqual(h.refused, [])
+  })
+
+  test('a change with no user event is refused', () => {
+    const h = make('Hello')
+    apply(h, { changes: { from: 0, insert: 'x' } })
     assert.equal(h.state.doc.toString(), 'Hello')
     assert.equal(h.refused.length, 1)
   })
 
-  test('a drop and a change with no user event are refused', () => {
-    const h = make('Hello')
-    apply(h, { changes: { from: 0, insert: 'x' }, annotations: Transaction.userEvent.of('input.drop') })
-    apply(h, { changes: { from: 0, insert: 'x' } })
-    assert.equal(h.state.doc.toString(), 'Hello')
-    assert.equal(h.refused.length, 2)
+  test('a cut and a paste of the same text move a paragraph, and an undo returns each step', () => {
+    const doc = 'First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.'
+    const h = make(doc)
+    const from = doc.indexOf('Second')
+    const to = from + 'Second paragraph here.\n\n'.length
+    apply(h, { changes: { from, to }, annotations: Transaction.userEvent.of('delete.cut') })
+    assert.equal(h.state.doc.toString(), 'First paragraph here.\n\nThird paragraph here.')
+    apply(h, { changes: { from: h.state.doc.length, insert: '\n\nSecond paragraph here.' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.toString(), 'First paragraph here.\n\nThird paragraph here.\n\nSecond paragraph here.')
+    assert.deepEqual(h.refused, [])
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), 'First paragraph here.\n\nThird paragraph here.')
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), doc)
   })
 
-  test('one typing event that adds a long text is refused', () => {
-    const h = make('')
-    apply(h, { changes: { from: 0, insert: 'a'.repeat(500) }, annotations: Transaction.userEvent.of('input.type') })
-    assert.equal(h.state.doc.toString(), '')
+  test('one undo removes the whole paste, and typing after it is a separate step', () => {
+    const h = make('Start')
+    const pasted = '\n\nA paragraph.\n\n```bash\nnpm ci\n```\n\nAnother paragraph.'
+    apply(h, { changes: { from: 5, insert: pasted }, annotations: Transaction.userEvent.of('input.paste') })
+    apply(h, { changes: { from: 5 + pasted.length, insert: '!' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), `Start${pasted}`)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), 'Start')
   })
+
+  test('a paste of a section header and its code takes them off the offer', () => {
+    const h = make('I wrote this.')
+    assert.ok(ghostOf(h.state)?.text.includes('## Install'))
+    apply(h, { changes: { from: 13, insert: '\n\n## Install\n\n```bash\nnpm ci\n```' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(ghostOf(h.state), undefined)
+    assert.deepEqual(h.state.field(scaffoldsField, false) ?? [], [])
+  })
+
+  test('a paste before a note moves it, and a paste inside its sentence drops it', () => {
+    const doc = 'First sentence is here. The server stores drafts in memory only. Last line.'
+    const made = makeNote('n1', { text: 'Drafts are on disk.', quote: 'stores drafts in memory' }, doc, 0)
+    assert.equal(typeof made, 'object')
+    const note = made as Exclude<typeof made, string>
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note) })
+    apply(h, { changes: { from: 0, insert: 'Pasted first.\n\nAnd more.\n\n' }, annotations: Transaction.userEvent.of('input.paste') })
+    const [kept] = h.state.field(notesField)
+    assert.ok(kept)
+    assert.equal(h.state.doc.sliceString(kept.qFrom, kept.qTo), 'stores drafts in memory')
+    const at = h.state.doc.toString().indexOf('memory')
+    apply(h, { changes: { from: at, insert: 'disk and ' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.field(notesField).length, 0)
+  })
+
 
   test('a scaffold mark with other text is refused', () => {
     const h = make('Hello')
@@ -197,11 +247,12 @@ describe('fix of a flagged word', () => {
     assert.equal(h.state.doc.toString(), doc)
   })
 
-  test('a paste on the flagged word stays refused', () => {
+  test('a paste on the flagged word is the person own input and passes', () => {
     const h = make(doc)
     flag(h)
     apply(h, { changes: { from, to: from + 4, insert: 'this' }, annotations: Transaction.userEvent.of('input.paste') })
-    assert.equal(h.state.doc.toString(), doc)
+    assert.equal(h.state.doc.toString(), doc.slice(0, from) + 'this' + doc.slice(from + 4))
+    assert.equal(h.refused.length, 0)
   })
 })
 

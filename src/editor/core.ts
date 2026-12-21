@@ -449,9 +449,27 @@ const fixOffered = (state: EditorState, id: string | undefined): Offered | undef
 
 // ---- the accept key ------------------------------------------------------
 
+// The links whose tooltip is open. The accept key applies a link only after
+// its tooltip has shown the URL.
+const shownLinks = new Map<string, number>()
+
+// Records that the tooltip of the link `id` is open. Gives the function that
+// records the close.
+export const markLinkShown = (id: string): (() => void) => {
+  shownLinks.set(id, (shownLinks.get(id) ?? 0) + 1)
+  return () => {
+    const left = (shownLinks.get(id) ?? 0) - 1
+    if (left > 0) shownLinks.set(id, left)
+    else shownLinks.delete(id)
+  }
+}
+
+export const isLinkShown = (id: string): boolean => shownLinks.has(id)
+
 // Gives the transaction that the accept key makes now, or undefined. The
 // ghost that the person clicked comes first. Then a rephrase of the paragraph
-// that holds the caret, then a link on the words that hold the caret, then
+// that holds the caret, then a link on the words that hold the caret (only
+// when its tooltip is open), then
 // the scaffold when the caret is at the end of the draft.
 export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
   const selected = state.field(ghostSelected)
@@ -476,7 +494,7 @@ export const acceptSpec = (state: EditorState): TransactionSpec | undefined => {
   }
   const { from: selFrom, to: selTo } = state.selection.main
   const link = state.field(linksField).find(one => (head >= one.from && head <= one.to) || (selFrom !== selTo && selFrom < one.to && selTo > one.from))
-  if (link !== undefined) return linkSpec(link)
+  if (link !== undefined && isLinkShown(link.id)) return linkSpec(link)
   const lead = leadInOf(state)
   if (lead !== undefined && isCaretNear(lead, head)) return leadInSpec(state)
   if (head === state.doc.length) return scaffoldSpec(state)

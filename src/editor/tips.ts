@@ -10,6 +10,8 @@ import { closeHoverTooltips, EditorView, hoverTooltip, showTooltip, type Tooltip
 
 import {
   dismissLinkEffect,
+  isLinkShown,
+  markLinkShown,
   dismissNoteEffect,
   linkSpec,
   linksField,
@@ -134,8 +136,16 @@ export const tabTarget = (items: TipItem[]): TipAction | undefined => {
   return undefined
 }
 
+// A link item counts only while its tooltip is open, so the person has seen
+// the URL before Tab applies the link.
+const linkId = (item: TipItem): string | undefined => (item.id.startsWith('link:') ? item.id.slice(5) : undefined)
+
 export const tabAction = (view: EditorView): boolean => {
-  const action = tabTarget(tipsAtCaret(view.state))
+  const items = tipsAtCaret(view.state).filter(item => {
+    const id = linkId(item)
+    return id === undefined || isLinkShown(id)
+  })
+  const action = tabTarget(items)
   if (action === undefined) return false
   action.run(view)
   return true
@@ -190,7 +200,13 @@ const tooltipFor = (items: TipItem[]): Tooltip => ({
   pos: Math.min(...items.map(one => one.from)),
   end: Math.max(...items.map(one => one.to)),
   above: false,
-  create: view => ({ dom: tipDom(view, items) }),
+  create: view => {
+    const releases = items.flatMap(item => {
+      const id = linkId(item)
+      return id === undefined ? [] : [markLinkShown(id)]
+    })
+    return { dom: tipDom(view, items), destroy: () => releases.forEach(release => release()) }
+  },
 })
 
 const keyOf = (items: TipItem[]): string =>

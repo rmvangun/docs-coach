@@ -35,11 +35,14 @@ export const parseWords = (text: string): string[] => {
 }
 
 // Gives the file text with `word` added at the end, or undefined when the
-// word is not valid or is in the list already (the case does not matter).
+// word is not valid, is in the list already (the case does not matter), or
+// would take the list past `WORDS_MAX` words, which the reader would drop.
 export const addWord = (text: string, word: string): string | undefined => {
   if (!isValidWord(word)) return undefined
   const one = normalWord(word)
-  if (parseWords(text).some(known => known.toLowerCase() === one.toLowerCase())) return undefined
+  const known = parseWords(text)
+  if (known.length >= WORDS_MAX) return undefined
+  if (known.some(old => old.toLowerCase() === one.toLowerCase())) return undefined
   const lead = text === '' || text.endsWith('\n') ? text : `${text}\n`
   return `${lead}${one}\n`
 }

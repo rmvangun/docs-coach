@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { addWord, isValidWord, parseWords } from '../lib/words'
+import { WORDS_MAX, addWord, isValidWord, parseWords } from '../lib/words'
 
 describe('word list', () => {
   test('reads one word per line and skips comments and blank lines', async () => {
@@ -38,5 +38,11 @@ describe('word list', () => {
     expect(addWord('Proxmox\n', 'proxmox')).toBeUndefined()
     expect(addWord('', 'two words')).toBeUndefined()
     expect(addWord('', 'x\nevil')).toBeUndefined()
+  })
+
+  test('does not add a word to a full list, which the reader would drop', async () => {
+    const full = Array.from({ length: WORDS_MAX }, (_, index) => `w${'x'.repeat(index % 7 + 1)}${'abcdefghij'[index % 10]}${'klmnopqrst'[Math.floor(index / 10) % 10]}${'uvwxyzabcd'[Math.floor(index / 100) % 10]}${'efghijklmn'[Math.floor(index / 1000) % 10]}`).join('\n')
+    expect(parseWords(full).length).toBe(WORDS_MAX)
+    expect(addWord(full, 'Proxmox')).toBeUndefined()
   })
 })

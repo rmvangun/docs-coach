@@ -33,7 +33,7 @@ import {
   type ReworkReply,
 } from '../lib/rework'
 import { proseOf, wordsOf } from '../lib/text'
-import { WORDS_FILE, addWord, isValidWord, parseWords } from '../lib/words'
+import { WORDS_FILE, WORDS_MAX, addWord, isValidWord, parseWords } from '../lib/words'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
 import type { Repo } from '../lib/claims'
 
@@ -409,6 +409,7 @@ const word = async ($: Dollar, request: Extract<Request, { kind: 'word' }>): Pro
   if ('error' in place) throw new Error(place.error)
   const text: string = (await $.fs.exists(place.file)) ? await $.fs.read(place.file) : ''
   const next = addWord(text, request.word)
+  if (next === undefined && parseWords(text).length >= WORDS_MAX) throw new Error(`The word list is full (${WORDS_MAX} words).`)
   if (next !== undefined) await $.fs.write(place.file, next)
   return { id: request.id, ok: true, kind: 'word', words: parseWords(next ?? text) }
 }

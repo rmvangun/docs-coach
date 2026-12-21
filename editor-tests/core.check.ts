@@ -13,6 +13,7 @@ import { Tracker, isBreakChange } from '../lib/tracker'
 import { applyKnownLinks } from '../src/editor/review'
 import {
   acceptSpec,
+  markLinkShown,
   addLinkEffect,
   addNoteEffect,
   dismissNoteEffect,
@@ -39,7 +40,7 @@ import {
   setModel,
   type Model,
 } from '../src/editor/core'
-import { tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
+import { tabAction, tabTarget, tipsAtCaret, tipsAtPoint } from '../src/editor/tips'
 import { makeNote } from '../lib/notes'
 import type { Rework } from '../lib/rework'
 import { SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
@@ -296,7 +297,10 @@ describe('link', () => {
     apply(h, { selection: { anchor: 0 } })
     assert.equal(acceptSpec(h.state), undefined)
     apply(h, { selection: { anchor: from + 3 } })
+    assert.equal(acceptSpec(h.state), undefined)
+    const release = markLinkShown('l1')
     const spec = acceptSpec(h.state)
+    release()
     assert.ok(spec)
     apply(h, spec)
     assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
@@ -684,7 +688,7 @@ describe('tooltips of the marks', () => {
   const from = doc.indexOf('install guide')
   const to = from + 'install guide'.length
   const link = { id: 'l1', from, to, url: 'https://example.com/guide' }
-  const fake = (h: Harness) => ({ dispatch: (spec: TransactionSpec) => apply(h, spec) }) as never
+  const fake = (h: Harness) => ({ get state() { return h.state }, dispatch: (spec: TransactionSpec) => apply(h, spec) }) as never
   const withLink = (): Harness => {
     const h = make(doc)
     apply(h, { effects: addLinkEffect.of(link) })
@@ -713,10 +717,32 @@ describe('tooltips of the marks', () => {
     assert.equal(tipsAtCaret(h.state).length, 1)
     apply(h, { selection: { anchor: from - 2, head: from + 2 } })
     assert.equal(tipsAtCaret(h.state).length, 1)
+    assert.equal(acceptSpec(h.state), undefined)
+    const release = markLinkShown(link.id)
     const spec = acceptSpec(h.state)
+    release()
     assert.ok(spec)
     apply(h, spec)
     assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+  })
+
+  test('Tab does not add a link before its tooltip is open', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from + 4 } })
+    assert.equal(tabAction(fake(h)), false)
+    assert.equal(h.state.doc.toString(), doc)
+    const release = markLinkShown(link.id)
+    assert.equal(tabAction(fake(h)), true)
+    release()
+    assert.ok(h.state.doc.toString().includes('[install guide](https://example.com/guide)'))
+  })
+
+  test('Tab stops adding the link when its tooltip closes', () => {
+    const h = withLink()
+    apply(h, { selection: { anchor: from + 4 } })
+    markLinkShown(link.id)()
+    assert.equal(tabAction(fake(h)), false)
+    assert.equal(acceptSpec(h.state), undefined)
   })
 
   test('a caret outside the words shows no tooltip and Tab has no target', () => {

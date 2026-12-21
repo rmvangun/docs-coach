@@ -80,7 +80,7 @@ var LINK_MAX = 5;
 var DISMISSED_MAX = 200;
 var linkedNames = (text, dismissed, offered = []) => {
   const names = [...text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map((one) => one[1] ?? "");
-  return [.../* @__PURE__ */ new Set([...names, ...dismissed, ...offered])].slice(-DISMISSED_MAX);
+  return [.../* @__PURE__ */ new Set([...names, ...dismissed.slice(-DISMISSED_MAX), ...offered.slice(-DISMISSED_MAX)])];
 };
 var isUrl = (url) => /^https?:\/\/[^\s()<>]+$/.test(url);
 var isLocalPath = (path3) => /^[\w.@-][\w./@-]*$/.test(path3) && !path3.split("/").includes("..") && !path3.includes("//");

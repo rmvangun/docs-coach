@@ -16,10 +16,11 @@ export const LINK_SHOWN_MAX = 40
 export const DISMISSED_MAX = 200
 
 // The names that the coach must not offer: names already linked in `text`,
-// names that the person dismissed, and names that the page shows now.
+// names that the person dismissed, and names that the page shows now. The
+// linked names come first and are never cut; only the other two lists are capped.
 export const linkedNames = (text: string, dismissed: string[], offered: string[] = []): string[] => {
   const names = [...text.matchAll(/\[([^\]\n]{1,80})\]\([^)\n]*\)/g)].map(one => one[1] ?? '')
-  return [...new Set([...names, ...dismissed, ...offered])].slice(-DISMISSED_MAX)
+  return [...new Set([...names, ...dismissed.slice(-DISMISSED_MAX), ...offered.slice(-DISMISSED_MAX)])]
 }
 
 export const isUrl = (url: string): boolean => /^https?:\/\/[^\s()<>]+$/.test(url)

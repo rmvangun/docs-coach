@@ -1130,6 +1130,13 @@ describe('links over a whole draft', () => {
     expect(found.map(one => one.text)).not.toContain('Plex')
   })
 
+  test('a long list of dismissed names does not cut a linked name', () => {
+    const many = Array.from({ length: 300 }, (_, index) => `Name ${index}`)
+    const names = linkedNames('We use [Plex](https://x.test).', many, many)
+    expect(names[0]).toBe('Plex')
+    expect(names.length).toBe(201)
+  })
+
   test('a name waits while the caret is in its paragraph, and goes at the first mention', () => {
     const at = draft.indexOf('Windsor')
     const first = placeLinks(draft, [known[4] ?? { text: 'Windsor', url: 'https://example.com/Windsor' }], at + 2, [])

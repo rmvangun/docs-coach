@@ -38,6 +38,7 @@ import { paragraphAt } from '../../lib/text'
 import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
+import { labelsFor, type Rework } from '../../lib/rework'
 import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
 
@@ -51,7 +52,16 @@ export const offerOf = Annotation.define<string>()
 
 // ---- the model: the brief and the state of its topics -------------------
 
-export type Model = { brief: Brief; statuses: TopicStatus[]; skippedQuestions: string[] }
+// `isRework` is true for a doc that had text when the coach began. `rework`
+// is the last reading of that doc, and it is absent until the first reading
+// arrives.
+export type Model = {
+  brief: Brief
+  statuses: TopicStatus[]
+  skippedQuestions: string[]
+  isRework?: boolean
+  rework?: Rework
+}
 
 export const setModel = StateEffect.define<Model>()
 
@@ -92,7 +102,7 @@ export const scaffoldsField = StateField.define<string[]>({
 
 export const questionOf = (state: EditorState): Question | undefined => {
   const model = state.field(modelField)
-  return nextQuestion(model.brief, model.statuses, model.skippedQuestions)
+  return nextQuestion(model.brief, model.statuses, model.skippedQuestions, model.isRework === true)
 }
 
 // ---- the ghost block -----------------------------------------------------
@@ -512,8 +522,17 @@ const editsOf = (tr: Transaction): Edit[] => {
   return edits
 }
 
+// A paste, a drop, and a cut are each their own undo step, so that one undo
+// removes the whole paste even when the person types right after it.
+const ownStep = EditorState.transactionExtender.of(tr =>
+  tr.docChanged && /^(input\.paste|input\.drop|move\.drop|delete\.cut)/.test(tr.annotation(Transaction.userEvent) ?? '')
+    ? { annotations: isolateHistory.of('full') }
+    : null,
+)
+
 // The filter. `onRefuse` gets the reason, to show to the person.
-export const editRules = (onRefuse: Refuse) =>
+export const editRules = (onRefuse: Refuse) => [
+  ownStep,
   EditorState.transactionFilter.of(tr => {
     if (!tr.docChanged) return tr
     const mark = tr.annotation(markOf)
@@ -530,7 +549,8 @@ export const editRules = (onRefuse: Refuse) =>
     if (verdict.isAllowed) return tr
     onRefuse(verdict.reason)
     return []
-  })
+  }),
+]
 
 // Gives what the editor offers for a marked change, as the edit rules read it.
 const offeredFor = (state: EditorState, mark: Mark, id: string | undefined): Offered | undefined => {
@@ -655,4 +675,41 @@ export const askDecorations = StateField.define<DecorationSet>({
     return Decoration.set([Decoration.widget({ widget: new AskWidget(question.id, question.text), side: 1 }).range(tr.state.selection.main.head)])
   },
   provide: field => EditorView.decorations.from(field),
+})
+
+// ---- the topic of a section, in the margin -------------------------------
+
+class CoversWidget extends WidgetType {
+  constructor(readonly text: string) {
+    super()
+  }
+
+  eq(other: CoversWidget): boolean {
+    return other.text === this.text
+  }
+
+  toDOM(): HTMLElement {
+    const node = document.createElement('span')
+    node.className = 'cm-covers'
+    node.append(this.text)
+    return node
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+// After the heading of a section that covers a topic, a quiet mark names
+// the topic. It adds no text to the draft.
+export const sectionMarks = EditorView.decorations.compute(['doc', modelField], state => {
+  const model = state.field(modelField)
+  if (model.rework === undefined) return Decoration.none
+  const marks = labelsFor(model.rework, model.brief, state.doc.toString()).filter(
+    mark => mark.line >= 1 && mark.line <= state.doc.lines,
+  )
+  return Decoration.set(
+    marks.map(mark => Decoration.widget({ widget: new CoversWidget(mark.text), side: 1 }).range(state.doc.line(mark.line).to)),
+    true,
+  )
 })

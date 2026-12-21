@@ -15,8 +15,9 @@ export class Tracker {
   private at: number | undefined
   private seen = new Set<string>()
 
-  // Records that a change started at `pos`, a position of the text after
-  // the change.
+  // Records that a change ended at `pos`, a position of the text after
+  // the change. For a paste of several paragraphs this is the paragraph
+  // where the caret lands.
   edited(pos: number): void {
     this.at = pos
   }

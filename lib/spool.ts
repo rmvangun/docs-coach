@@ -24,6 +24,7 @@ export type OpenAnswer = { url: string } | { error: string }
 
 export type Request =
   | { id: string; kind: 'coverage'; brief: Brief; text: string }
+  | { id: string; kind: 'rework'; brief: Brief; text: string }
   | {
       id: string
       kind: 'review'
@@ -46,6 +47,7 @@ export type Request =
 export type Answer =
   | { id: string; ok: false; error: string }
   | { id: string; ok: true; kind: 'coverage'; topics: unknown[] }
+  | { id: string; ok: true; kind: 'rework'; rework: unknown }
   | { id: string; ok: true; kind: 'review'; notes: RawNote[]; links: RawLink[] }
   | { id: string; ok: true; kind: 'fresh'; stale: Staleness[] }
   | { id: string; ok: true; kind: 'save' }

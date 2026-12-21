@@ -52,7 +52,13 @@ the person answers a question, the coach moves to the next open topic.
    not set a template.
 5. Call the `write_open` tool of the `docs-coach` server with `path` and
    `brief`.
-6. Open the URL that the tool returns in the Browser pane at once. Do not
+6. When the file already has body text, the editor starts rework mode on
+   its own. Write the brief as for a new draft. Give each topic `facts`
+   that the existing text can match, because the coach marks a topic
+   covered only when the text holds its facts. The coach reads the text
+   against the topics and shows which section covers which topic. Do not
+   edit the text.
+7. Open the URL that the tool returns in the Browser pane at once. Do not
    ask first.
-7. Tell the person in one line that the editor is open. Do not read the
+8. Tell the person in one line that the editor is open. Do not read the
    draft, and do not edit the file. The person saves from the editor.

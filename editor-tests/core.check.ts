@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import { history, isolateHistory, undo, redo } from '@codemirror/commands'
 import { setDiagnostics } from '@codemirror/lint'
 import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 
 import {
   acceptSpec,
@@ -29,10 +30,13 @@ import {
   rephraseSpec,
   scaffoldSpec,
   scaffoldsField,
+  sectionMarks,
   selectGhost,
   setModel,
+  type Model,
 } from '../src/editor/core'
 import { makeNote } from '../lib/notes'
+import type { Rework } from '../lib/rework'
 import { SCAFFOLD_MARK, withoutScaffolds } from '../lib/text'
 import type { Brief, TopicStatus } from '../lib/types'
 
@@ -76,26 +80,76 @@ describe('typing and refused changes', () => {
     assert.deepEqual(h.refused, [])
   })
 
-  test('a paste is refused and the text stays', () => {
+  test('a paste and a drop are allowed, with any text', () => {
     const h = make('Hello')
     apply(h, { changes: { from: 5, insert: ' pasted text' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.toString(), 'Hello pasted text')
+    apply(h, { changes: { from: 0, insert: 'x' }, annotations: Transaction.userEvent.of('input.drop') })
+    assert.equal(h.state.doc.toString(), 'xHello pasted text')
+    const long = 'Word. '.repeat(5000)
+    apply(h, { changes: { from: 0, insert: long }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.length, long.length + 'xHello pasted text'.length)
+    assert.deepEqual(h.refused, [])
+  })
+
+  test('a change with no user event is refused', () => {
+    const h = make('Hello')
+    apply(h, { changes: { from: 0, insert: 'x' } })
     assert.equal(h.state.doc.toString(), 'Hello')
     assert.equal(h.refused.length, 1)
   })
 
-  test('a drop and a change with no user event are refused', () => {
-    const h = make('Hello')
-    apply(h, { changes: { from: 0, insert: 'x' }, annotations: Transaction.userEvent.of('input.drop') })
-    apply(h, { changes: { from: 0, insert: 'x' } })
-    assert.equal(h.state.doc.toString(), 'Hello')
-    assert.equal(h.refused.length, 2)
+  test('a cut and a paste of the same text move a paragraph, and an undo returns each step', () => {
+    const doc = 'First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.'
+    const h = make(doc)
+    const from = doc.indexOf('Second')
+    const to = from + 'Second paragraph here.\n\n'.length
+    apply(h, { changes: { from, to }, annotations: Transaction.userEvent.of('delete.cut') })
+    assert.equal(h.state.doc.toString(), 'First paragraph here.\n\nThird paragraph here.')
+    apply(h, { changes: { from: h.state.doc.length, insert: '\n\nSecond paragraph here.' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.doc.toString(), 'First paragraph here.\n\nThird paragraph here.\n\nSecond paragraph here.')
+    assert.deepEqual(h.refused, [])
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), 'First paragraph here.\n\nThird paragraph here.')
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), doc)
   })
 
-  test('one typing event that adds a long text is refused', () => {
-    const h = make('')
-    apply(h, { changes: { from: 0, insert: 'a'.repeat(500) }, annotations: Transaction.userEvent.of('input.type') })
-    assert.equal(h.state.doc.toString(), '')
+  test('one undo removes the whole paste, and typing after it is a separate step', () => {
+    const h = make('Start')
+    const pasted = '\n\nA paragraph.\n\n```bash\nnpm ci\n```\n\nAnother paragraph.'
+    apply(h, { changes: { from: 5, insert: pasted }, annotations: Transaction.userEvent.of('input.paste') })
+    apply(h, { changes: { from: 5 + pasted.length, insert: '!' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), `Start${pasted}`)
+    assert.ok(run(h, undo))
+    assert.equal(h.state.doc.toString(), 'Start')
   })
+
+  test('a paste of a section header and its code takes them off the offer', () => {
+    const h = make('I wrote this.')
+    assert.ok(ghostOf(h.state)?.text.includes('## Install'))
+    apply(h, { changes: { from: 13, insert: '\n\n## Install\n\n```bash\nnpm ci\n```' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(ghostOf(h.state), undefined)
+    assert.deepEqual(h.state.field(scaffoldsField, false) ?? [], [])
+  })
+
+  test('a paste before a note moves it, and a paste inside its sentence drops it', () => {
+    const doc = 'First sentence is here. The server stores drafts in memory only. Last line.'
+    const made = makeNote('n1', { text: 'Drafts are on disk.', quote: 'stores drafts in memory' }, doc, 0)
+    assert.equal(typeof made, 'object')
+    const note = made as Exclude<typeof made, string>
+    const h = make(doc)
+    apply(h, { effects: addNoteEffect.of(note) })
+    apply(h, { changes: { from: 0, insert: 'Pasted first.\n\nAnd more.\n\n' }, annotations: Transaction.userEvent.of('input.paste') })
+    const [kept] = h.state.field(notesField)
+    assert.ok(kept)
+    assert.equal(h.state.doc.sliceString(kept.qFrom, kept.qTo), 'stores drafts in memory')
+    const at = h.state.doc.toString().indexOf('memory')
+    apply(h, { changes: { from: at, insert: 'disk and ' }, annotations: Transaction.userEvent.of('input.paste') })
+    assert.equal(h.state.field(notesField).length, 0)
+  })
+
 
   test('a scaffold mark with other text is refused', () => {
     const h = make('Hello')
@@ -197,11 +251,12 @@ describe('fix of a flagged word', () => {
     assert.equal(h.state.doc.toString(), doc)
   })
 
-  test('a paste on the flagged word stays refused', () => {
+  test('a paste on the flagged word is the person own input and passes', () => {
     const h = make(doc)
     flag(h)
     apply(h, { changes: { from, to: from + 4, insert: 'this' }, annotations: Transaction.userEvent.of('input.paste') })
-    assert.equal(h.state.doc.toString(), doc)
+    assert.equal(h.state.doc.toString(), doc.slice(0, from) + 'this' + doc.slice(from + 4))
+    assert.equal(h.refused.length, 0)
   })
 })
 
@@ -527,5 +582,59 @@ describe('block under a lead-in', () => {
       annotations: [markOf.of('leadin'), Transaction.userEvent.of('input.leadin')],
     })
     assert.equal(h.state.doc.toString(), 'To install the plugin, run:')
+  })
+})
+
+describe('rework', () => {
+  const doc = '# Tool\n\nA short intro.\n\n## Install\n\nRun it.\n\n## Credits\n\nThanks.\n'
+  const rework: Rework = {
+    hash: 'abc',
+    topics: [
+      { id: 'install', state: 'covered', heading: 'Install', from: 5, to: 8, detail: '' },
+      { id: 'use', state: 'partly', heading: 'Install', from: 5, to: 8, detail: '' },
+    ],
+    sections: [],
+  }
+  const made = (model: Partial<Model>): Harness => {
+    const first = EditorState.create({ doc, extensions: [modelField, sectionMarks, editRules(() => {}), history()] })
+    const full = { brief, statuses: brief.topics.map(t => open(t.id)), skippedQuestions: [], ...model }
+    return { state: first.update({ effects: setModel.of(full) }).state, refused: [] }
+  }
+  const marks = (h: Harness): { at: number; text: string }[] => {
+    const found: { at: number; text: string }[] = []
+    for (const source of h.state.facet(EditorView.decorations)) {
+      if (typeof source === 'function') continue
+      const cursor = source.iter()
+      for (; cursor.value !== null; cursor.next()) {
+        const widget = cursor.value.spec.widget as { text?: string } | undefined
+        if (widget?.text !== undefined) found.push({ at: cursor.from, text: widget.text })
+      }
+    }
+    return found
+  }
+
+  test('a heading that covers a topic gets a mark at the end of its line', () => {
+    const h = made({ isRework: true, rework })
+    assert.deepEqual(marks(h), [{ at: doc.indexOf('## Install') + '## Install'.length, text: 'Covers: Install; Covers in part: Use' }])
+  })
+
+  test('a doc with no result has no mark, and the mark follows the heading while the person types', () => {
+    assert.deepEqual(marks(made({ isRework: true })), [])
+    const h = made({ isRework: true, rework })
+    apply(h, { changes: { from: doc.indexOf('A short'), insert: 'More. ' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.equal(marks(h).length, 1)
+    apply(h, { changes: { from: doc.indexOf('Install') + 'More. '.length, insert: 'x' }, annotations: Transaction.userEvent.of('input.type') })
+    assert.deepEqual(marks(h), [])
+  })
+
+  test('the marks add no text to the draft', () => {
+    const h = made({ isRework: true, rework })
+    assert.equal(h.state.doc.toString(), doc)
+  })
+
+  test('a partly covered topic keeps its question only in rework', () => {
+    const statuses = [{ ...open('install'), state: 'covered' as const }, { ...open('use'), state: 'partly' as const }]
+    assert.equal(questionOf(made({ statuses }).state), undefined)
+    assert.equal(questionOf(made({ statuses, isRework: true }).state)?.topicId, 'use')
   })
 })

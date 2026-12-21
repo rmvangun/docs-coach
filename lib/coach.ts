@@ -19,16 +19,18 @@ const briefText = (brief: Brief): string =>
   brief.topics
     .map(topic => {
       const facts = topic.facts.length === 0 ? '' : `\n${topic.facts.map(f => `    fact: ${f}`).join('\n')}`
-      return `- id: ${topic.id}; title: ${topic.title}; source: ${topic.source}${facts}`
+      return `- id: ${topic.id}; title: ${topic.title}; source: ${topic.source ?? 'the person'}${facts}`
     })
     .join('\n')
 
 // The answers of the person about the doc, or '' when the brief has none.
 const readerText = (brief: Brief): string =>
   [
+    brief.kind === undefined ? '' : `Kind of text: ${brief.kind}`,
     brief.reader === undefined ? '' : `Reader: ${brief.reader}`,
     brief.goal === undefined ? '' : `What the reader does next: ${brief.goal}`,
     brief.scope === undefined ? '' : `Out of scope: ${brief.scope}`,
+    brief.voice === undefined ? '' : `Voice: ${brief.voice}`,
   ]
     .filter(line => line !== '')
     .join('\n')
@@ -39,7 +41,9 @@ const parts = (items: string[]): string => items.filter(one => one !== '').join(
 const READER_RULE = [
   'When the prompt has a "Reader:" line, judge for that reader: a topic is "covered" when the',
   'text tells that reader what they need for their next step. Never ask for a detail that the',
-  '"Out of scope:" line names.',
+  '"Out of scope:" line names. When the prompt has a "Kind of text:" line, judge by what that',
+  'kind needs: a how-to needs each step, a reference needs each option, and a blog post needs',
+  'its point and the facts that support it.',
 ]
 
 const clip = (text: string): string => (text.length > TEXT_MAX ? text.slice(-TEXT_MAX) : text)
@@ -107,6 +111,8 @@ export const REVIEW_SYSTEM = [
   'there is nothing to link.',
   '',
   'When the prompt has a "Reader:" line, judge an unclear word or a vague term for that reader.',
+  'When the prompt has a "Voice:" line, the person chose that voice. Leave no note on wording',
+  'that fits it, note a sentence that breaks it, and write each "rephrase" in it.',
   '',
   'When the prompt says "Notes: none", give "notes": [].',
 ].join('\n')

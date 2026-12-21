@@ -10,8 +10,9 @@ export type Code = { lang: string; text: string }
 export type Topic = {
   id: string
   title: string
-  // The repository file that holds the facts of the topic.
-  source: string
+  // The repository file that holds the facts of the topic. A topic without
+  // one holds facts that the person gave, and it has no code and no diagram.
+  source?: string
   level: Level
   // Short facts from the source. The coach checks details against them.
   facts: string[]
@@ -36,16 +37,20 @@ export type Template = { source: string; headings: string[]; diagrams: string[] 
 // link when the person writes the name.
 export type KnownLink = { text: string; url: string }
 
-// `reader`, `goal`, and `scope` are the answers that the person gave before
-// the research: who reads the doc and what they know, what the reader does
-// next, and what the doc leaves out. Each is one line.
+// The last five fields are the answers that the person gave before the
+// research. `kind` is the kind of text, such as a how-to or a blog post.
+// `reader` is who reads the doc and what they know. `goal` is what the
+// reader does next. `scope` is what the doc leaves out. `voice` is how the
+// text sounds. Each is one line.
 export type Brief = {
   topics: Topic[]
   template?: Template
   links?: KnownLink[]
+  kind?: string
   reader?: string
   goal?: string
   scope?: string
+  voice?: string
 }
 
 // How much of a topic the draft holds.

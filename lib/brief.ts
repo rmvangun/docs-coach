@@ -21,7 +21,7 @@ const LANG = /^[a-z0-9+#-]{0,20}$/i
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 // The fields of the brief that hold the answers of the person.
-const ANSWERS = ['reader', 'goal', 'scope'] as const
+const ANSWERS = ['kind', 'reader', 'goal', 'scope', 'voice'] as const
 
 export type BriefResult = { isValid: true; brief: Brief } | { isValid: false; reason: string }
 
@@ -76,8 +76,11 @@ export const parseBrief = (input: unknown): BriefResult => {
     if (typeof title !== 'string' || title.trim() === '' || title.length > 80) {
       return bad(`${at}: \`title\` must be 1 to 80 characters.`)
     }
-    if (typeof source !== 'string' || source.trim() === '' || source.length > 300) {
+    if (source !== undefined && (typeof source !== 'string' || source.trim() === '' || source.length > 300)) {
       return bad(`${at}: \`source\` must be a file path.`)
+    }
+    if (source === undefined && (code !== undefined || mermaid !== undefined)) {
+      return bad(`${at}: a topic with \`code\` or \`mermaid\` must have a \`source\`.`)
     }
     if (level !== 'required' && level !== 'suggested') {
       return bad(`${at}: \`level\` must be "required" or "suggested".`)
@@ -85,7 +88,8 @@ export const parseBrief = (input: unknown): BriefResult => {
     const id = typeof raw.id === 'string' ? raw.id : slug(title)
     if (!ID.test(id)) return bad(`${at}: \`id\` must be lower case letters, digits, and "-".`)
     if (topics.some(one => one.id === id)) return bad(`${at}: the id "${id}" is not unique.`)
-    const found: Topic = { id, title: title.trim(), source: source.trim(), level: level as Level, facts: [] }
+    const found: Topic = { id, title: title.trim(), level: level as Level, facts: [] }
+    if (source !== undefined) found.source = source.trim()
     if (facts !== undefined) {
       if (!Array.isArray(facts) || facts.length > MAX_FACTS || !facts.every(f => typeof f === 'string' && f.length <= 200)) {
         return bad(`${at}: \`facts\` must be at most ${MAX_FACTS} strings of 200 characters.`)

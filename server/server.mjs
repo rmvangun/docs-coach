@@ -133,7 +133,7 @@ var DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2)?
 var HEADING = /^#{1,4} \S.{0,78}$/;
 var LANG = /^[a-z0-9+#-]{0,20}$/i;
 var ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-var ANSWERS = ["reader", "goal", "scope"];
+var ANSWERS = ["kind", "reader", "goal", "scope", "voice"];
 var bad = (reason) => ({ isValid: false, reason });
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -173,8 +173,11 @@ var parseBrief = (input) => {
     if (typeof title !== "string" || title.trim() === "" || title.length > 80) {
       return bad(`${at}: \`title\` must be 1 to 80 characters.`);
     }
-    if (typeof source !== "string" || source.trim() === "" || source.length > 300) {
+    if (source !== void 0 && (typeof source !== "string" || source.trim() === "" || source.length > 300)) {
       return bad(`${at}: \`source\` must be a file path.`);
+    }
+    if (source === void 0 && (code !== void 0 || mermaid !== void 0)) {
+      return bad(`${at}: a topic with \`code\` or \`mermaid\` must have a \`source\`.`);
     }
     if (level !== "required" && level !== "suggested") {
       return bad(`${at}: \`level\` must be "required" or "suggested".`);
@@ -182,7 +185,8 @@ var parseBrief = (input) => {
     const id = typeof raw.id === "string" ? raw.id : slug(title);
     if (!ID.test(id)) return bad(`${at}: \`id\` must be lower case letters, digits, and "-".`);
     if (topics.some((one) => one.id === id)) return bad(`${at}: the id "${id}" is not unique.`);
-    const found = { id, title: title.trim(), source: source.trim(), level, facts: [] };
+    const found = { id, title: title.trim(), level, facts: [] };
+    if (source !== void 0) found.source = source.trim();
     if (facts !== void 0) {
       if (!Array.isArray(facts) || facts.length > MAX_FACTS || !facts.every((f) => typeof f === "string" && f.length <= 200)) {
         return bad(`${at}: \`facts\` must be at most ${MAX_FACTS} strings of 200 characters.`);

@@ -65,6 +65,18 @@ describe('brief', () => {
     expect(parsed().reader).toBe(undefined)
   })
 
+  test('takes a topic with facts of the person and no source', async () => {
+    const topic = { title: 'Why we built it', level: 'required', facts: ['The old tool lost drafts.'] }
+    const result = parseBrief({ topics: [topic], kind: 'blog post', voice: 'First person, informal.' })
+    if (!result.isValid) throw new Error(result.reason)
+    expect(result.brief.topics[0]?.source).toBe(undefined)
+    const cover = coverPrompt(result.brief, 'text')
+    expect(cover.startsWith('Kind of text: blog post\nVoice: First person, informal.\n\nTopics:')).toBe(true)
+    expect(cover.includes('source: the person')).toBe(true)
+    expect(parseBrief({ topics: [{ ...topic, code: { lang: 'sh', text: 'ls' } }] }).isValid).toBe(false)
+    expect(parseBrief({ topics: [{ ...topic, mermaid: 'flowchart TD' }] }).isValid).toBe(false)
+  })
+
   test('refuses an answer that is empty, long, or more than one line', async () => {
     const one = (reader: unknown) => parseBrief({ ...BRIEF, reader }).isValid
     expect(one('')).toBe(false)

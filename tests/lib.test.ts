@@ -3,6 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { codeBlock, diagramLabels, insertionFor, isDrawnFrom, isQuoted, mermaidBlock, missingParts, parseBrief } from '../lib/brief'
 import { parseReview } from '../lib/coach'
 import { applyCoverage, initStatuses, isComplete, label, markHeadings, missingSections, parseCoverReply, setSkipped } from '../lib/coverage'
+import { Tracker, isBreakChange } from '../lib/tracker'
 import { startDraft } from '../lib/draft'
 import { firstFree, headingSlug, headingsOf, isLinkMarkupOnly, isLinkable, knownLinks, linkEdits, pickLinks, placeLinks, readLinks, LINK_SHOWN_MAX } from '../lib/links'
 import { leadInFor } from '../lib/leadin'
@@ -1115,5 +1116,28 @@ describe('links over a whole draft', () => {
     const from = draft.indexOf('Immich')
     const done = placeLinks(draft, [{ text: 'Immich', url: 'https://example.com/Immich' }], draft.length, [{ from, to: from + 6 }])
     expect(done).toEqual({ placed: [], waiting: [] })
+  })
+})
+
+describe('tracker: leaving a list', () => {
+  test('a line break, or the removal of an empty marker, is not an edit', () => {
+    expect(isBreakChange('', '\n')).toBe(true)
+    expect(isBreakChange('* ', '')).toBe(true)
+    expect(isBreakChange(' ', '\n')).toBe(true)
+    expect(isBreakChange('', '\n* ')).toBe(true)
+    expect(isBreakChange('', '\n  1. ')).toBe(true)
+    expect(isBreakChange('', '\n* word')).toBe(false)
+    expect(isBreakChange('  1. ', '')).toBe(true)
+    expect(isBreakChange('', 'a')).toBe(false)
+    expect(isBreakChange('word', '')).toBe(false)
+    expect(isBreakChange('- item', '\n')).toBe(false)
+  })
+
+  test('the list stays the paragraph to read after the marker goes', () => {
+    const list = '* Jellyfin streams the media of the house.'
+    const tracker = new Tracker()
+    tracker.edited(list.length)
+    const doc = `${list}\n\n`
+    expect(tracker.leave(doc, doc.length)?.paragraph).toBe(list)
   })
 })

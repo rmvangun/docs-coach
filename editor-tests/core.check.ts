@@ -1,3 +1,4 @@
+import { ensureSyntaxTree } from '@codemirror/language'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -6,6 +7,9 @@ import { setDiagnostics } from '@codemirror/lint'
 import { EditorState, Transaction, type TransactionSpec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
+import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown'
+import { markdownLanguage } from '../src/editor/languages'
+import { Tracker, isBreakChange } from '../lib/tracker'
 import { applyKnownLinks } from '../src/editor/review'
 import {
   acceptSpec,
@@ -369,6 +373,27 @@ describe('known links over a saved draft', () => {
     apply(h, linkSpec(link))
     assert.ok(h.state.doc.toString().includes('- [Immich](https://example.com/Immich) keeps photos.'))
     assert.equal(h.refused.length, 0)
+  })
+})
+
+describe('leaving a list with Enter', () => {
+  test('the list is the paragraph that the tracker gives back', () => {
+    const list = '* Jellyfin streams the media of the house and the garden.'
+    let state = EditorState.create({ doc: '', extensions: [markdownLanguage()] })
+    const tracker = new Tracker()
+    const dispatch = (tr: Transaction): void => {
+      tr.changes.iterChanges((fromA, toA, _fromB, toB, inserted) => {
+        if (!isBreakChange(tr.startState.sliceDoc(fromA, toA), inserted.toString())) tracker.edited(toB)
+      })
+      state = tr.state
+    }
+    dispatch(state.update({ changes: { from: 0, insert: list }, selection: { anchor: list.length }, userEvent: 'input.type' }))
+    for (let i = 0; i < 3; i++) {
+      ensureSyntaxTree(state, state.doc.length, 5000)
+      assert.ok(insertNewlineContinueMarkup({ state, dispatch }))
+    }
+    assert.equal(state.doc.toString(), `${list}\n\n`)
+    assert.equal(tracker.leave(state.doc.toString(), state.selection.main.head)?.paragraph, list)
   })
 })
 

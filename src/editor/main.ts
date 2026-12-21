@@ -43,7 +43,7 @@ import {
 import { MAX_VISIBLE } from '../../lib/notes'
 import { label, isComplete, missingSections, remaining } from '../../lib/coverage'
 import type { RawLink } from '../../lib/links'
-import { Tracker } from '../../lib/tracker'
+import { Tracker, isBreakChange } from '../../lib/tracker'
 import type { Rework } from '../../lib/rework'
 import type { TopicStatus } from '../../lib/types'
 
@@ -468,7 +468,7 @@ const start = async (): Promise<void> => {
             let isBreakOnly = true
             update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
               at = toB
-              if (toA > fromA || toB === fromB || inserted.toString().trim() !== '') isBreakOnly = false
+              if (!isBreakChange(update.startState.sliceDoc(fromA, toA), inserted.toString())) isBreakOnly = false
             })
             // A line break leaves the paragraph that the person was in as the one to read.
             if (!isBreakOnly) tracker.edited(at)

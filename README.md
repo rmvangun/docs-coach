@@ -19,7 +19,8 @@ model of your Claude Code session.
 ## Use
 
 Run `/docs-coach:write <path>` with the path of a Markdown file in a
-working folder of the session. The file may not exist yet.
+working folder of the session. The file may not exist yet. A file that
+already has text starts rework mode.
 
 1. Claude reads the repository and makes a list of topics that the
    document has to cover. Each topic names the repository file that holds
@@ -113,6 +114,35 @@ Tab with the caret in the paragraph or in the blank line under it, or
 click the ghost twice, to add it. One undo removes it. The block is a
 verbatim part of a repository file, so the coach does not write commands.
 
+### Rework mode
+
+When the file already has body text, the coach reads it against the
+topics before you write. A file has body text when it holds at least 15
+words outside its headings. A blank file, or a file with a title and a
+line or two, keeps the flow for a new draft.
+
+The hooks module matches the headings and facts of each topic against
+the text first. It calls the model only for the topics that this match
+leaves unclear, and it keeps the result by a hash of the text, so a
+pause on text that the coach already read costs no model call. The
+result gives each topic one state:
+
+- Covered: the text holds each fact of the topic.
+- Partly covered: the text names the topic or holds some of its facts.
+- Missing: the text holds none of it.
+
+The coverage column shows the state of each topic and, for a covered or
+partly covered topic, the heading and the line range of the section that
+holds it. It also lists the sections that match no topic. Next to each
+section heading, the editor shows in faint italic type which topic the
+section covers, such as "Covers: Install". The count of open required
+topics comes from the same result. After you edit and pause, the coach
+reads the text again.
+
+The question flow asks only about topics that are missing or partly
+covered. The coach never edits the text that is already there. Notes,
+ghost blocks, and the accept key work as for a new draft.
+
 ### What the editor refuses
 
 The editor takes text that you type. It refuses paste and drop, and it
@@ -155,7 +185,7 @@ To try a change, start Claude Code with `claude --plugin-dir .`.
 | Path | Content |
 | --- | --- |
 | `hooks/register.ts` | The `write_open` tool, the model checks, and the save. |
-| `lib/` | Pure logic: brief, template, coverage, notes, edit rules, links, scaffold. |
+| `lib/` | Pure logic: brief, template, coverage, rework, notes, edit rules, links, scaffold. |
 | `src/server/` | The editor server. |
 | `src/editor/` | The editor page and its rules. |
 | `skills/write/` | The `/write` skill. |

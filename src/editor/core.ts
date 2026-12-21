@@ -15,8 +15,8 @@
 //   with a rephrase, which shows as a ghost block under the sentence.
 // - A link suggestion is an underline on the person's own words. Its tooltip
 //   shows the URL. It adds markup and no words.
-// - When the person starts a new paragraph, the open question shows on the
-//   blank line. It is a display only and is never part of the text.
+// - The text holds only marks on the person's own words and the ghosts. The
+//   open question and the coverage show in the coach column.
 
 import { isolateHistory } from '@codemirror/commands'
 import { forEachDiagnostic, type Action, type Diagnostic } from '@codemirror/lint'
@@ -642,31 +642,7 @@ export const notesField = StateField.define<Note[]>({
   ],
 })
 
-// ---- the question on a new paragraph -------------------------------------
-
-class AskWidget extends WidgetType {
-  constructor(
-    readonly id: string,
-    readonly text: string,
-  ) {
-    super()
-  }
-
-  eq(other: AskWidget): boolean {
-    return other.id === this.id && other.text === this.text
-  }
-
-  toDOM(): HTMLElement {
-    const node = document.createElement('span')
-    node.className = 'cm-ask'
-    node.append(this.text)
-    return node
-  }
-
-  ignoreEvent(): boolean {
-    return true
-  }
-}
+// ---- a new paragraph ------------------------------------------------------
 
 // True when the caret is on a blank line that follows a blank line: the
 // person started a new paragraph.
@@ -675,15 +651,3 @@ export const isNewParagraph = (state: EditorState): boolean => {
   if (!empty || head < 2) return false
   return state.doc.lineAt(head).length === 0 && state.doc.sliceString(head - 2, head) === '\n\n'
 }
-
-export const askDecorations = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update: (old, tr) => {
-    if (!tr.docChanged && !tr.selection && tr.effects.length === 0) return old
-    if (!isNewParagraph(tr.state)) return Decoration.none
-    const question = questionOf(tr.state)
-    if (question === undefined) return Decoration.none
-    return Decoration.set([Decoration.widget({ widget: new AskWidget(question.id, question.text), side: 1 }).range(tr.state.selection.main.head)])
-  },
-  provide: field => EditorView.decorations.from(field),
-})

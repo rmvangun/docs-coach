@@ -18,7 +18,6 @@ import { applyStale, staleField, type StaleReply } from './stale'
 import {
   accept,
   acceptGhost,
-  askDecorations,
   dismissLinkEffect,
   dismissNoteEffect,
   editRules,
@@ -26,6 +25,7 @@ import {
   leadInDecorations,
   ghostSelected,
   isNewParagraph,
+  questionOf,
   linkSpec,
   linksField,
   modelField,
@@ -207,6 +207,13 @@ const renderCoverage = (): void => {
   box.replaceChildren()
   const model = modelOf()
   box.append(el('h2', 'cap', 'Coverage'))
+  const question = questionOf(view.state)
+  const open = question === undefined ? undefined : model.brief.topics.find(one => one.id === question.topicId)
+  if (question !== undefined && open !== undefined) {
+    const ask = el('div', 'ask')
+    ask.append(el('div', 'meta', `Next question, on ${open.title}`), el('div', 'ask-text', question.text))
+    box.append(ask)
+  }
   const list = el('ul', 'topics')
   for (const topic of model.brief.topics) {
     const status = model.statuses.find(one => one.id === topic.id)
@@ -370,7 +377,6 @@ const start = async (): Promise<void> => {
         notesField,
         staleField,
         linksField,
-        askDecorations,
         editRules(refuse),
         history(),
         drawSelection(),

@@ -122,7 +122,9 @@ export const REVIEW_SYSTEM = [
   'that fits it, note a sentence that breaks it, and write each "rephrase" in it.',
   '',
   'The prompt may list "Confirmed facts", which a search of the repositories found. Leave no',
-  '"claim" note on a statement that a confirmed fact supports.',
+  '"claim" note on a statement that a confirmed fact supports. The topics and the confirmed',
+  'facts are not all that is true of the project. Leave no note on a statement only because',
+  'they do not name it.',
   '',
   'When the prompt says "Notes: none", give "notes": [].',
 ].join('\n')

@@ -4,7 +4,7 @@
 
 import { initStatuses, markHeadings } from './coverage'
 import { hashText } from './paths'
-import { keysOf, type Snippet } from './research'
+import { keysOf, withoutDocFacts, type Snippet } from './research'
 import type { Brief, TopicStatus } from './types'
 
 export type Draft = {
@@ -41,9 +41,13 @@ export const isFresh = (draft: Draft, fileText: string | null): boolean => draft
 // file did not change since `kept` began. When the file changed outside the
 // editor, the draft starts again from the file: the statuses, the skipped
 // topics, and the scaffolds of the old text do not apply to the new text.
+// A kept fact whose source is the doc itself goes, and research then reads
+// each section again, because the plan skips a statement that a fact confirms.
 export const startDraft = (abs: string, brief: Brief, fileText: string | null, kept: Draft | undefined): Draft => {
   const base = kept !== undefined && isFresh(kept, fileText) ? kept : undefined
   const text = base?.text ?? fileText ?? ''
+  const keptFacts = base?.facts ?? []
+  const facts = withoutDocFacts(keptFacts, abs)
   return {
     abs,
     baseHash: hashText(fileText ?? ''),
@@ -53,9 +57,9 @@ export const startDraft = (abs: string, brief: Brief, fileText: string | null, k
     skippedQuestions: base?.skippedQuestions ?? [],
     dismissed: base?.dismissed ?? [],
     scaffolds: base?.scaffolds ?? [],
-    facts: base?.facts ?? [],
+    facts,
     snippets: base?.snippets ?? [],
     web: base?.web === true,
-    researched: base?.researched ?? keysOf(text),
+    researched: facts.length < keptFacts.length ? [] : (base?.researched ?? keysOf(text)),
   }
 }

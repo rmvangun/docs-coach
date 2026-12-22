@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import {
   firstDiff,
+  isDocSource,
   keysOf,
   mergeFacts,
   nextSection,
@@ -11,12 +12,14 @@ import {
   parseVerdicts,
   rankExcerpts,
   webQuery,
+  withoutDocFacts,
   withoutSecrets,
   readSnippets,
   sectionsOf,
   snippetFrom,
   snippetTopic,
 } from '../lib/research'
+import { startDraft } from '../lib/draft'
 import { SECRET_PATH } from '../lib/repo'
 
 const LONG = 'The home blueprint also inherits common services from core, including Grafana for observability and more.'
@@ -192,5 +195,36 @@ describe('snippets', () => {
 
   test('facts merge without a repeat', () => {
     expect(mergeFacts(['a', 'b'], ['b', 'c'], 2)).toEqual(['b', 'c'])
+  })
+})
+
+describe('the doc as a source', () => {
+  const abs = '/work/home/docs/guide.md'
+
+  test('a source that is the doc is the doc', () => {
+    expect(isDocSource('home:docs/guide.md', abs)).toBe(true)
+    expect(isDocSource('home:./docs/guide.md', abs)).toBe(true)
+  })
+
+  test('the same path in another repository is not the doc', () => {
+    expect(isDocSource('core:docs/guide.md', abs)).toBe(false)
+    expect(isDocSource('home:guide.md', abs)).toBe(false)
+    expect(isDocSource('https://example.com/home/docs/guide.md', abs)).toBe(false)
+    expect(isDocSource('home', abs)).toBe(false)
+  })
+
+  test('a fact from the doc goes', () => {
+    const facts = ['The guide lists Keycloak. (home:docs/guide.md)', 'Core installs Keycloak. (core:kustomize/identity/README.md)']
+    expect(withoutDocFacts(facts, abs)).toEqual([facts[1]])
+  })
+
+  test('a kept draft loses a fact from the doc, and research reads it again', () => {
+    const brief = { topics: [] }
+    const first = startDraft(abs, brief, LONG, undefined)
+    const kept = { ...first, facts: ['The guide lists Keycloak. (home:docs/guide.md)', 'Core installs Keycloak. (core:a.md)'] }
+    const next = startDraft(abs, brief, LONG, kept)
+    expect(next.facts).toEqual(['Core installs Keycloak. (core:a.md)'])
+    expect(next.researched).toEqual([])
+    expect(startDraft(abs, brief, LONG, { ...next, researched: ['4fc1908a'] }).researched).toEqual(['4fc1908a'])
   })
 })

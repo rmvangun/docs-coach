@@ -258,7 +258,8 @@ export const VERDICT_SYSTEM = [
   'contradicts. "unknown": the material does not decide it. When you are not sure, the state',
   'is "unknown". Silence of the material is never a contradiction.',
   `"fact" is for "confirmed" and "contradicted": what the material shows, in one sentence of at`,
-  `most ${FACT_MAX} characters.`,
+  `most ${FACT_MAX} characters. It states the fact about the project, for example "Core installs`,
+  'Keycloak." It never says that a file says, lists, or shows something.',
   '"source" is where the fact comes from: `repository:path` of an excerpt, or the URL of a result.',
   `"note" is only for "contradicted": at most ${NOTE_MAX} characters on one line that tell the`,
   'person what does not agree and where the fact is. It names the problem. It never gives the',
@@ -352,6 +353,19 @@ export const noteFor = (verdict: Verdict, statement: Statement, section: string)
 
 // A confirmed fact with its source, as the coach reads it.
 export const factFor = (verdict: Verdict): string => `${verdict.fact} (${verdict.source})`.slice(0, FACT_MAX + 120)
+
+// True when `source` is the doc at `abs`. A source is `repository:path`, and
+// the repository of the doc has the name of its folder. The doc is what
+// research checks, so it is never evidence for one of its own statements.
+export const isDocSource = (source: string, abs: string): boolean => {
+  const cut = source.indexOf(':')
+  const path = source.slice(cut + 1).replace(/^\.\//, '')
+  return cut > 0 && path !== '' && !path.startsWith('/') && abs.endsWith(`/${source.slice(0, cut)}/${path}`)
+}
+
+// Gives `facts` without each fact whose source is the doc at `abs`.
+export const withoutDocFacts = (facts: string[], abs: string): string[] =>
+  facts.filter(one => !isDocSource(/\(([^()]+)\)$/.exec(one)?.[1] ?? '', abs))
 
 // ---- snippets ------------------------------------------------------------
 

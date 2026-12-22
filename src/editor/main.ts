@@ -15,6 +15,7 @@ import { setAddWord, spelling } from './spelling'
 import { tabAction, tips } from './tips'
 import { applyKnownLinks, applyReview, dismissedBy, type ReviewReply } from './review'
 import { applyStale, staleField, type StaleReply } from './stale'
+import { resizable } from './resize'
 import {
   accept,
   acceptGhost,
@@ -372,6 +373,7 @@ const tryReply = (): void => {
 const refuse = (reason: string): void => setMessage(reason)
 
 const start = async (): Promise<void> => {
+  resizable(byId('main'), byId('resize'), byId('side'))
   const reply = await fetch(api('/api/doc'))
   if (!reply.ok) {
     byId('status').textContent = 'This document is not open. Ask Claude to open it again.'

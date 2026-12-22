@@ -30,8 +30,12 @@
   header { display: flex; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); }
   header #path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
   header #status { font-size: 12px; color: var(--muted); }
-  main { flex: 1; display: grid; grid-template-columns: 60fr 40fr; min-height: 0; }
-  #editor { min-height: 0; border-right: 1px solid var(--line); }
+  main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 1px clamp(240px, var(--side, 40%), calc(100% - 320px)); min-height: 0; }
+  #editor { min-height: 0; min-width: 0; }
+  #resize { position: relative; z-index: 5; background: var(--line); cursor: col-resize; touch-action: none; }
+  #resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
+  #resize:hover, #resize:focus-visible, .resizing #resize { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); outline: none; }
+  .resizing { cursor: col-resize; user-select: none; }
   .cm-editor { height: 100%; background: var(--bg); color: var(--text); font-size: 15px; }
   .cm-editor .cm-scroller { overflow: auto; font-family: var(--ui); line-height: 1.75; padding: 20px 16px; }
   .cm-editor .cm-content { max-width: 46rem; margin: 0 auto; caret-color: var(--accent); }
@@ -129,9 +133,10 @@
   <span id="status" role="status" aria-live="polite"></span>
   <button id="save" class="btn" type="button">Saved</button>
 </header>
-<main>
+<main id="main">
   <div id="editor"></div>
-  <aside>
+  <div id="resize" role="separator" aria-orientation="vertical" aria-label="Resize the coach column" tabindex="0"></div>
+  <aside id="side">
     <section id="coverage"></section>
   </aside>
 </main>

@@ -502,7 +502,8 @@ var VERDICT_SYSTEM = [
   'contradicts. "unknown": the material does not decide it. When you are not sure, the state',
   'is "unknown". Silence of the material is never a contradiction.',
   `"fact" is for "confirmed" and "contradicted": what the material shows, in one sentence of at`,
-  `most ${FACT_MAX} characters.`,
+  `most ${FACT_MAX} characters. It states the fact about the project, for example "Core installs`,
+  'Keycloak." It never says that a file says, lists, or shows something.',
   '"source" is where the fact comes from: `repository:path` of an excerpt, or the URL of a result.',
   `"note" is only for "contradicted": at most ${NOTE_MAX} characters on one line that tell the`,
   "person what does not agree and where the fact is. It names the problem. It never gives the",
@@ -515,6 +516,12 @@ var VERDICT_SYSTEM = [
   `that the excerpt shows, at most ${MAX_CODE_LINES} lines apart. "title" is 2 to 8 words that name`,
   'what the part shows. "n" is the statement that it belongs to.'
 ].join("\n");
+var isDocSource = (source, abs) => {
+  const cut = source.indexOf(":");
+  const path3 = source.slice(cut + 1).replace(/^\.\//, "");
+  return cut > 0 && path3 !== "" && !path3.startsWith("/") && abs.endsWith(`/${source.slice(0, cut)}/${path3}`);
+};
+var withoutDocFacts = (facts, abs) => facts.filter((one) => !isDocSource(/\(([^()]+)\)$/.exec(one)?.[1] ?? "", abs));
 var readSnippets = (value) => {
   if (!Array.isArray(value)) return [];
   const found = [];
@@ -544,6 +551,8 @@ var isFresh = (draft, fileText) => draft.baseHash === hashText(fileText ?? "");
 var startDraft = (abs, brief, fileText, kept) => {
   const base = kept !== void 0 && isFresh(kept, fileText) ? kept : void 0;
   const text = base?.text ?? fileText ?? "";
+  const keptFacts = base?.facts ?? [];
+  const facts = withoutDocFacts(keptFacts, abs);
   return {
     abs,
     baseHash: hashText(fileText ?? ""),
@@ -553,10 +562,10 @@ var startDraft = (abs, brief, fileText, kept) => {
     skippedQuestions: base?.skippedQuestions ?? [],
     dismissed: base?.dismissed ?? [],
     scaffolds: base?.scaffolds ?? [],
-    facts: base?.facts ?? [],
+    facts,
     snippets: base?.snippets ?? [],
     web: base?.web === true,
-    researched: base?.researched ?? keysOf(text)
+    researched: facts.length < keptFacts.length ? [] : base?.researched ?? keysOf(text)
   };
 };
 

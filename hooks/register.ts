@@ -25,6 +25,7 @@ import {
   WEB_TEXT_MAX,
   excerptText,
   factFor,
+  isDocSource,
   noteFor,
   parseGrep,
   rankExcerpts,
@@ -677,12 +678,14 @@ const GREP_SKIP = ['.claude/', '.github/', 'node_modules/', 'vendor/', 'dist/', 
 
 // Searches the tracked files of one repository for the terms, as literal
 // text. It runs `git grep` only, which reads files and runs no code of the
-// repository. A folder that is not a git repository gives nothing.
-const grepRepo = async ($: Dollar, repo: RelatedRepo, terms: string[]): Promise<Excerpt[]> => {
+// repository. A folder that is not a git repository gives nothing. It does
+// not search the doc at `doc`, because the doc is not evidence for itself.
+const grepRepo = async ($: Dollar, repo: RelatedRepo, terms: string[], doc: string): Promise<Excerpt[]> => {
   try {
     const argv = ['git', '-C', repo.path, 'grep', '-n', '-I', '-i', '-F', '--max-count=3', '-C', '2']
     for (const term of terms) argv.push('-e', term)
     argv.push('--', '.', ...GREP_SKIP.map(one => `:(exclude)${one}`))
+    if (isUnder(doc, repo.path) && doc !== repo.path) argv.push(`:(exclude,literal)${doc.slice(repo.path.length + 1)}`)
     const ran = await $.process.run(argv, { timeoutMs: 10_000 })
     if (ran.exitCode !== 0) return []
     const found = parseGrep(repo.name, ran.stdout.slice(0, 400_000))
@@ -798,7 +801,7 @@ const research = async ($: Dollar, request: Extract<Request, { kind: 'research' 
   // The files that the search found. A snippet comes only from one of them.
   const searched = new Set<string>()
   for (const statement of statements) {
-    const found = interleave(await Promise.all(repos.map(repo => grepRepo($, repo, statement.terms))))
+    const found = interleave(await Promise.all(repos.map(repo => grepRepo($, repo, statement.terms, place.real))))
     for (const one of found) searched.add(`${one.repo}:${one.path}`)
     const excerpts = excerptText(found)
     let web = ''
@@ -827,6 +830,7 @@ const research = async ($: Dollar, request: Extract<Request, { kind: 'research' 
   for (const verdict of verdicts) {
     const one = evidence[verdict.n - 1]
     if (one === undefined || (one.excerpts === '' && one.web === '')) continue
+    if (isDocSource(verdict.source, place.real)) continue
     if (verdict.state === 'confirmed') facts.push(factFor(verdict))
     const note = noteFor(verdict, one.statement, section)
     if (note !== undefined && notes.length < MAX_VISIBLE) notes.push(note)

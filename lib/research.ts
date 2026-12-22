@@ -192,6 +192,18 @@ export const parseGrep = (repo: string, output: string): Excerpt[] => {
   return found
 }
 
+export const WEB_QUERY_WORDS = 12
+export const WEB_QUERY_MAX = 120
+
+// The web query that the hooks module sends, or nothing. The model wrote
+// the query from the draft, so it is not trusted: a query that `secret`
+// matches does not go, and a long query loses its last words.
+export const webQuery = (query: string, secret: RegExp): string | undefined => {
+  const line = query.replace(/\s+/g, ' ').trim()
+  if (line === '' || secret.test(line)) return undefined
+  return line.split(' ').slice(0, WEB_QUERY_WORDS).join(' ').slice(0, WEB_QUERY_MAX)
+}
+
 // Removes each line of an excerpt that `secret` matches. It gives nothing
 // when the line of the match is one of them, because the other lines are
 // then only context.

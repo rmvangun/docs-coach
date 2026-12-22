@@ -10,6 +10,7 @@ import {
   parsePlan,
   parseVerdicts,
   rankExcerpts,
+  webQuery,
   withoutSecrets,
   readSnippets,
   sectionsOf,
@@ -88,6 +89,21 @@ describe('secrets in an excerpt', () => {
   test('an excerpt whose match line looks like a secret goes', () => {
     const one = { repo: 'core', path: 'a.yaml', line: 4, text: '3: kind: X\n4: grafana token: abc' }
     expect(withoutSecrets(one, secret)).toBeUndefined()
+  })
+})
+
+describe('the web query', () => {
+  const secret = /token|[A-Za-z0-9+/=_-]{32,}/i
+
+  test('a query that looks like a secret does not go', () => {
+    expect(webQuery('windsor api token abc123', secret)).toBeUndefined()
+    expect(webQuery(`windsor ${'a1B2'.repeat(10)}`, secret)).toBeUndefined()
+    expect(webQuery('   ', secret)).toBeUndefined()
+  })
+
+  test('a long query keeps its first 12 words', () => {
+    const words = Array.from({ length: 20 }, (_, i) => `w${i}`)
+    expect(webQuery(words.join('  '), secret)).toBe(words.slice(0, 12).join(' '))
   })
 })
 

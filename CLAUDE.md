@@ -64,7 +64,8 @@
   looks like a secret. It searches the web only when the brief has
   `web: true` and the person turned on the web search switch of the
   editor, and at most 2 times for one section. Only the click of the
-  person sets that switch.
+  person sets that switch. A query that looks like a secret does not go,
+  and a query is 12 words or fewer.
 - A snippet of research comes only from a file that `git grep` found in
   that pass, and never from a file or a folder whose name starts with a
   dot.

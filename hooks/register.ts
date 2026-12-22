@@ -28,6 +28,7 @@ import {
   noteFor,
   parseGrep,
   rankExcerpts,
+  webQuery,
   withoutSecrets,
   parsePlan,
   parseVerdicts,
@@ -800,8 +801,11 @@ const research = async ($: Dollar, request: Extract<Request, { kind: 'research' 
     const excerpts = excerptText(found)
     let web = ''
     if (brief.brief.web === true && request.web === true && statement.web !== undefined && excerpts === '' && searches < MAX_WEB) {
-      searches += 1
-      web = await webText($, statement.web)
+      const query = webQuery(statement.web, SECRET_LINE)
+      if (query !== undefined) {
+        searches += 1
+        web = await webText($, query)
+      }
     }
     evidence.push({ statement, excerpts, web })
   }

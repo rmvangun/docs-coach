@@ -8,7 +8,7 @@
   :root {
     color-scheme: light dark;
     --bg: #faf8f5; --surface: #f2efe9; --text: #2b2926; --muted: #766f64; --line: #e0dbd1;
-    --accent: #a85f17; --ok: #4a7340; --warn: #9a6410; --select: #cfa257;
+    --accent: #a85f17; --ok: #4a7340; --warn: #9a6410; --select: #cfa257; --handle: #2f7fd8;
     --mark-error: #c2362b; --mark-check: #8a6a00; --mark-suggest: #2a6fb0; --mark-note: #7a4fb5;
     --syn-keyword: #8e3b78; --syn-string: #3f6b35; --syn-number: #9a5410; --syn-comment: #766f64;
     --syn-function: #28648a; --syn-type: #7b5b10; --syn-punct: #6b655b;
@@ -19,7 +19,7 @@
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #1c1b19; --surface: #242220; --text: #e9e5dc; --muted: #a09a8e; --line: #36332e;
-      --accent: #e3a95c; --ok: #9cc481; --warn: #e3a95c; --select: #6a5a38;
+      --accent: #e3a95c; --ok: #9cc481; --warn: #e3a95c; --select: #6a5a38; --handle: #4c9bf0;
       --mark-error: #f0847a; --mark-check: #d9c04a; --mark-suggest: #7fb4ec; --mark-note: #b79af0;
       --syn-keyword: #d58fc0; --syn-string: #9cc481; --syn-number: #e3a95c; --syn-comment: #a09a8e;
       --syn-function: #7fb8d6; --syn-type: #d9b96a; --syn-punct: #b3ad9f;
@@ -30,8 +30,12 @@
   header { display: flex; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); }
   header #path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
   header #status { font-size: 12px; color: var(--muted); }
-  main { flex: 1; display: grid; grid-template-columns: 60fr 40fr; min-height: 0; }
-  #editor { min-height: 0; border-right: 1px solid var(--line); }
+  main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 1px clamp(240px, var(--side, 40%), calc(100% - 320px)); min-height: 0; }
+  #editor { min-height: 0; min-width: 0; }
+  #resize { position: relative; z-index: 5; background: var(--line); cursor: col-resize; touch-action: none; }
+  #resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
+  #resize:hover, #resize:focus-visible, .resizing #resize { background: var(--handle); outline: none; }
+  .resizing { cursor: col-resize; user-select: none; }
   .cm-editor { height: 100%; background: var(--bg); color: var(--text); font-size: 15px; }
   .cm-editor .cm-scroller { overflow: auto; font-family: var(--ui); line-height: 1.75; padding: 20px 16px; }
   .cm-editor .cm-content { max-width: 46rem; margin: 0 auto; caret-color: var(--accent); }
@@ -129,9 +133,10 @@
   <span id="status" role="status" aria-live="polite"></span>
   <button id="save" class="btn" type="button">Saved</button>
 </header>
-<main>
+<main id="main">
   <div id="editor"></div>
-  <aside>
+  <div id="resize" role="separator" aria-orientation="vertical" aria-label="Resize the coach column" tabindex="0"></div>
+  <aside id="side">
     <section id="coverage"></section>
   </aside>
 </main>

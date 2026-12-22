@@ -222,6 +222,7 @@ const stateOf = (doc: Doc) => ({
   rework: doc.rework ?? null,
   words: doc.words,
   snippets: doc.draft.snippets ?? [],
+  web: doc.draft.web === true,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
 })
 
@@ -315,7 +316,7 @@ const research = async (doc: Doc, section: Section): Promise<void> => {
   doc.draft.researched = [...(doc.draft.researched ?? []), sectionKey(section)].slice(-RESEARCHED_MAX)
   try {
     const answer = await ask(
-      { id: newId('res'), kind: 'research', abs: doc.abs, brief: doc.brief, heading: section.heading, section: section.text, known: doc.draft.facts ?? [] },
+      { id: newId('res'), kind: 'research', abs: doc.abs, brief: doc.brief, heading: section.heading, section: section.text, known: doc.draft.facts ?? [], web: doc.draft.web === true },
       WAIT_RESEARCH_MS,
     )
     if (!answer.ok || answer.kind !== 'research') return
@@ -692,6 +693,14 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     doc.draft.dismissed = [...new Set([...doc.draft.dismissed, ...body.names])].slice(-DISMISSED_MAX)
     persist(doc)
     return json(res, 200, { ok: true })
+  }
+  // Only this request turns web search on. It comes from the click of the
+  // person in the editor, so the model cannot set it.
+  if (url.pathname === '/api/web') {
+    if (typeof body.on !== 'boolean') return deny(400, 'on is required.')
+    doc.draft.web = body.on && doc.brief.web === true
+    persist(doc)
+    return json(res, 200, { ok: true, web: doc.draft.web })
   }
   if (url.pathname === '/api/save') {
     if (!isString(body.text)) return deny(400, 'text is required.')

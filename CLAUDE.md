@@ -62,8 +62,12 @@
   repositories of the brief. It searches them with `git grep`, and it runs
   no code of a repository. It MUST NOT show the model a file or a line that
   looks like a secret. It searches the web only when the brief has
-  `web: true`, which the skill sets only after the person agreed, and at
-  most 2 times for one section.
+  `web: true` and the person turned on the web search switch of the
+  editor, and at most 2 times for one section. Only the click of the
+  person sets that switch.
+- A snippet of research comes only from a file that `git grep` found in
+  that pass, and never from a file or a folder whose name starts with a
+  dot.
 - Research runs when the person leaves a section, saves, or stops for a
   long time. It reads each section text one time. It does not run on each
   review.

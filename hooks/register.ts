@@ -743,14 +743,15 @@ const reposFor = async ($: Dollar, brief: Brief, folder: string): Promise<Relate
 }
 
 // Reads the part of a repository file that the model picked. The text is a
-// verbatim part of the file, so the model gives no word of it.
+// verbatim part of the file, so the model gives no word of it. It refuses
+// a file or a folder whose name starts with a dot.
 const snippetFor = async (
   $: Dollar,
   repo: RelatedRepo,
   pick: { path: string; from: number; to: number; title: string },
   fact: string,
 ): Promise<Snippet | undefined> => {
-  if (SECRET_FILE.test(pick.path)) return undefined
+  if (SECRET_FILE.test(pick.path) || pick.path.split('/').some(part => part.startsWith('.'))) return undefined
   const place = await inside($, `${repo.path}/${pick.path}`)
   if ('error' in place || !isUnder(place.real, repo.path) || !(await $.fs.exists(place.real))) return undefined
   const text: string = await $.fs.read(place.real)
@@ -791,11 +792,14 @@ const research = async ($: Dollar, request: Extract<Request, { kind: 'research' 
   if (statements.length === 0) return empty
   const evidence: Evidence[] = []
   let searches = 0
+  // The files that the search found. A snippet comes only from one of them.
+  const searched = new Set<string>()
   for (const statement of statements) {
-    const found = await Promise.all(repos.map(repo => grepRepo($, repo, statement.terms)))
-    const excerpts = excerptText(interleave(found))
+    const found = interleave(await Promise.all(repos.map(repo => grepRepo($, repo, statement.terms))))
+    for (const one of found) searched.add(`${one.repo}:${one.path}`)
+    const excerpts = excerptText(found)
     let web = ''
-    if (brief.brief.web === true && statement.web !== undefined && excerpts === '' && searches < MAX_WEB) {
+    if (brief.brief.web === true && request.web === true && statement.web !== undefined && excerpts === '' && searches < MAX_WEB) {
       searches += 1
       web = await webText($, statement.web)
     }
@@ -824,7 +828,7 @@ const research = async ($: Dollar, request: Extract<Request, { kind: 'research' 
   const snippets: Snippet[] = []
   for (const pick of picks) {
     const repo = repos.find(one => one.name === pick.repo)
-    if (repo === undefined) continue
+    if (repo === undefined || !searched.has(`${pick.repo}:${pick.path}`)) continue
     const fact = verdicts.find(one => one.n === pick.n && one.state === 'confirmed')?.fact ?? ''
     const snippet = await snippetFor($, repo, pick, fact).catch(() => undefined)
     if (snippet !== undefined) snippets.push(snippet)

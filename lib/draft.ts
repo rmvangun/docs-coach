@@ -27,6 +27,8 @@ export type Draft = {
   facts?: string[]
   // The blocks of code that research found.
   snippets?: Snippet[]
+  // True after the person turned web search on in the editor.
+  web?: boolean
   // The keys of the sections that research read, or that were in the text
   // when the draft began.
   researched?: string[]
@@ -53,6 +55,7 @@ export const startDraft = (abs: string, brief: Brief, fileText: string | null, k
     scaffolds: base?.scaffolds ?? [],
     facts: base?.facts ?? [],
     snippets: base?.snippets ?? [],
+    web: base?.web === true,
     researched: base?.researched ?? keysOf(text),
   }
 }

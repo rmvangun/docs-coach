@@ -108,6 +108,7 @@ type DocState = {
   rework?: Rework | null
   words?: string[]
   snippets?: Snippet[]
+  web?: boolean
   isSaved: boolean
 }
 
@@ -208,6 +209,27 @@ const saveFile = async (): Promise<void> => {
     }
   } catch {
     setMessage('The file was not saved. The server did not answer.')
+  }
+}
+
+// Shows the web search switch when the brief asks for web search. The
+// search runs only after the person turns the switch on, because a query
+// sends words of the draft to the search service.
+const showWeb = (isAsked: boolean, isOn: boolean): void => {
+  const node = byId('web') as HTMLButtonElement
+  node.hidden = !isAsked
+  node.textContent = isOn ? 'Web search: on' : 'Web search: off'
+  node.title = 'When on, the coach sends words of the draft to a web search to check a section.'
+  node.setAttribute('aria-pressed', String(isOn))
+}
+
+const toggleWeb = async (): Promise<void> => {
+  const isOn = byId('web').getAttribute('aria-pressed') === 'true'
+  try {
+    const result = await post('/api/web', { on: !isOn })
+    showWeb(true, result.web === true)
+  } catch {
+    setMessage('The web search setting did not change. The server did not answer.')
   }
 }
 
@@ -480,6 +502,8 @@ const start = async (): Promise<void> => {
     effects: [setTheme.of(themeOf()), setScaffolds.of(state.scaffolds ?? []), setModel.of(modelFrom(state))],
   })
   byId('save').addEventListener('click', () => void saveFile())
+  byId('web').addEventListener('click', () => void toggleWeb())
+  showWeb(state.brief.web === true, state.web === true)
   renderAll()
   connect()
   requestLinks()

@@ -84,8 +84,9 @@ already has text starts rework mode.
 - **Research.** When you leave a section, save, or stop for about 75
   seconds, the coach researches the new text of one section. It searches
   the repository of the doc and the related repositories of the brief
-  with `git grep`, and it runs no code of a repository. When you allowed
-  web search in the plan, it also searches the web, at most 2 times for
+  with `git grep`, and it runs no code of a repository. When the plan
+  allows web search and you turned on the "Web search" switch of the
+  editor, it also searches the web, at most 2 times for
   one section. A statement that the search confirms becomes a fact for
   the later checks, so the coach does not ask you to check it. A
   statement that the search contradicts gets a note that names the
@@ -235,7 +236,8 @@ the next open starts again from the file.
   repositories of the brief. It does not show the model a file or a line
   that looks like a secret.
 - A web search sends words of the draft to the search service. The coach
-  searches the web only when you said yes in the plan.
+  searches the web only after you turned on the "Web search" switch,
+  which shows when the plan allows web search and starts off.
 - The plugin holds no key. The server has no model: it passes each check
   to the hooks module of the session.
 

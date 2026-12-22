@@ -108,7 +108,9 @@ the search finds can show as a ghost under a paragraph that leads in to it.
    in a working folder of this session. When the tool refuses one, ask
    the person to add the folder to the session, or leave it out. Do not
    clone a repository.
-   Set `web` to true only when the person said yes to web search.
+   Set `web` to true only when the person said yes to web search. The
+   editor then shows a "Web search" switch that starts off. Tell the
+   person that the coach searches the web only after they turn it on.
 6. When the document follows an example in the repository, such as a
    blueprint doc, set `template.source` in the brief to the path of that
    example. The tool reads its `##` to `####` headers. Each topic

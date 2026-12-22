@@ -59,7 +59,7 @@ export type Request =
   | { id: string; kind: 'fresh'; abs: string; blocks: Tracked[] }
   | { id: string; kind: 'save'; abs: string; text: string }
   // Checks one section of the draft against the repositories and the web.
-  | { id: string; kind: 'research'; abs: string; brief: Brief; heading: string; section: string; known: string[] }
+  | { id: string; kind: 'research'; abs: string; brief: Brief; heading: string; section: string; known: string[]; web: boolean }
   // Adds one word to the word list of the repository that holds the doc.
   | { id: string; kind: 'word'; abs: string; word: string }
 

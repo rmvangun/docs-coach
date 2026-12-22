@@ -555,6 +555,7 @@ var startDraft = (abs, brief, fileText, kept) => {
     scaffolds: base?.scaffolds ?? [],
     facts: base?.facts ?? [],
     snippets: base?.snippets ?? [],
+    web: base?.web === true,
     researched: base?.researched ?? keysOf(text)
   };
 };
@@ -755,6 +756,7 @@ var stateOf = (doc) => ({
   rework: doc.rework ?? null,
   words: doc.words,
   snippets: doc.draft.snippets ?? [],
+  web: doc.draft.web === true,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash
 });
 var errorText = (error) => error instanceof Error ? error.message : "The check failed.";
@@ -828,7 +830,7 @@ var research = async (doc, section) => {
   doc.draft.researched = [...doc.draft.researched ?? [], sectionKey(section)].slice(-RESEARCHED_MAX);
   try {
     const answer = await ask(
-      { id: newId("res"), kind: "research", abs: doc.abs, brief: doc.brief, heading: section.heading, section: section.text, known: doc.draft.facts ?? [] },
+      { id: newId("res"), kind: "research", abs: doc.abs, brief: doc.brief, heading: section.heading, section: section.text, known: doc.draft.facts ?? [], web: doc.draft.web === true },
       WAIT_RESEARCH_MS
     );
     if (!answer.ok || answer.kind !== "research") return;
@@ -1144,6 +1146,12 @@ var handle = async (req, res) => {
     doc.draft.dismissed = [.../* @__PURE__ */ new Set([...doc.draft.dismissed, ...body.names])].slice(-DISMISSED_MAX);
     persist(doc);
     return json(res, 200, { ok: true });
+  }
+  if (url.pathname === "/api/web") {
+    if (typeof body.on !== "boolean") return deny(400, "on is required.");
+    doc.draft.web = body.on && doc.brief.web === true;
+    persist(doc);
+    return json(res, 200, { ok: true, web: doc.draft.web });
   }
   if (url.pathname === "/api/save") {
     if (!isString(body.text)) return deny(400, "text is required.");

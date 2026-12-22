@@ -18,6 +18,13 @@ source file has changed since. Those notes name the problem only. A stale
 block MAY come with the new block as a ghost that the person accepts. After
 the person answers a question, the coach moves to the next open topic.
 
+When the person leaves a section, the coach researches it. It searches
+the repository of the doc and the related repositories of the brief for
+what the section states, and the web when the person allowed that. A
+statement that the search confirms becomes a fact for the later checks. A
+statement that the search contradicts gets a note. A block of code that
+the search finds can show as a ghost under a paragraph that leads in to it.
+
 1. Find the file. Use the path that the person gave. When they gave none,
    ask for one. The file MUST be in a working folder of this session. The
    `write_open` tool refuses any other path.
@@ -31,6 +38,10 @@ the person answers a question, the coach moves to the next open topic.
    - How does it sound? The person can describe the voice, such as "first
      person, informal", or name a text that has it.
    - Does it follow an example in the repository?
+   - Which other repositories does the text tell facts about, such as a
+     project that this one builds on?
+   - May the coach search the web to check the draft? A search query
+     holds words of the draft, and it goes to the search service.
 
    Do not ask a question that the request already answers. Do not answer
    a question for the person.
@@ -90,6 +101,14 @@ the person answers a question, the coach moves to the next open topic.
    1 to 6 words and `url` is an `https` URL. The coach shows a ghost link
    when the person writes those words, after it checks that the URL
    answers with a 2xx status.
+   Add `repos` at the top level of the brief for the related
+   repositories: a list of `{name, path}` of 8 or fewer, where `path` is
+   the folder of a local checkout. Look for a checkout next to the
+   repository of the doc before you ask for a path. Each folder MUST be
+   in a working folder of this session. When the tool refuses one, ask
+   the person to add the folder to the session, or leave it out. Do not
+   clone a repository.
+   Set `web` to true only when the person said yes to web search.
 6. When the document follows an example in the repository, such as a
    blueprint doc, set `template.source` in the brief to the path of that
    example. The tool reads its `##` to `####` headers. Each topic

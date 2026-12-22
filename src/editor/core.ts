@@ -39,6 +39,7 @@ import { paragraphAt } from '../../lib/text'
 import { isCaretNear, leadInFor, type LeadIn } from '../../lib/leadin'
 import { offerFor, offerText, type Offer } from '../../lib/scaffold'
 import { nextQuestion } from '../../lib/questions'
+import { snippetTopic, type Snippet } from '../../lib/research'
 import { sectionsOf, type Rework, type ReworkSection } from '../../lib/rework'
 import type { Theme } from './diagram'
 import type { Brief, Note, Question, TopicStatus } from '../../lib/types'
@@ -64,6 +65,8 @@ export type Model = {
   rework?: Rework
   // The words of the word list of the repository.
   words?: string[]
+  // The blocks of code that research found in the repositories.
+  snippets?: Snippet[]
 }
 
 export const setModel = StateEffect.define<Model>()
@@ -238,9 +241,11 @@ export const acceptScaffold = (view: EditorView): boolean => {
 // ghost of the end of the draft waits while one is on offer.
 export const leadInOf = (state: EditorState): LeadIn | undefined => {
   const model = state.field(modelField)
-  if (model.brief.topics.length === 0) return undefined
+  const found = (model.snippets ?? []).map(snippetTopic)
+  if (model.brief.topics.length + found.length === 0) return undefined
   const skipped = new Set(model.statuses.filter(one => one.skipped).map(one => one.id))
-  return leadInFor(model.brief, skipped, state.doc.toString(), state.selection.main.head)
+  const brief = found.length === 0 ? model.brief : { ...model.brief, topics: [...model.brief.topics, ...found] }
+  return leadInFor(brief, skipped, state.doc.toString(), state.selection.main.head)
 }
 
 class LeadInWidget extends WidgetType {

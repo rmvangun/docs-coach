@@ -45,6 +45,7 @@ import { MAX_VISIBLE } from '../../lib/notes'
 import { label, isComplete, missingSections, remaining } from '../../lib/coverage'
 import type { RawLink } from '../../lib/links'
 import { Tracker, isBreakChange } from '../../lib/tracker'
+import type { ResearchNote, Snippet } from '../../lib/research'
 import type { Rework } from '../../lib/rework'
 import type { TopicStatus } from '../../lib/types'
 
@@ -106,6 +107,7 @@ type DocState = {
   isRework?: boolean
   rework?: Rework | null
   words?: string[]
+  snippets?: Snippet[]
   isSaved: boolean
 }
 
@@ -116,6 +118,7 @@ const modelFrom = (state: DocState): Model => ({
   isRework: state.isRework === true,
   rework: state.rework ?? undefined,
   words: state.words ?? [],
+  snippets: state.snippets ?? [],
 })
 
 // ---- the state of the page ----------------------------------------------
@@ -129,6 +132,8 @@ let view: EditorView
 
 const tracker = new Tracker()
 let pendingReview: { reply: ReviewReply } | undefined
+// The notes of research. Each waits for the caret to leave its paragraph.
+let pendingResearch: ReviewReply[] = []
 // Known links that wait for the caret to leave the paragraph of their name.
 let pendingLinks: RawLink[] = []
 // The names that this page load showed or applied, and the names that the
@@ -360,6 +365,7 @@ const tryLinks = (): void => {
 const tryReply = (): void => {
   tryLinks()
   if (pendingStale !== undefined && applyStale(view, pendingStale, notedStale)) pendingStale = undefined
+  pendingResearch = pendingResearch.filter((reply, index) => !applyReview(view, reply, `r${Date.now().toString(36)}${index}`))
   if (pendingReview === undefined) return
   const done = applyReview(view, pendingReview.reply, `n${Date.now().toString(36)}`)
   if (done) {
@@ -519,6 +525,14 @@ const connect = (): void => {
     const names = new Set(pendingLinks.map(one => one.text))
     pendingLinks = [...pendingLinks, ...data.links.filter(one => !names.has(one.text))]
     tryLinks()
+  })
+  source.addEventListener('research', event => {
+    const data = JSON.parse((event as MessageEvent<string>).data) as { notes: ResearchNote[]; snippets: Snippet[] }
+    view.dispatch({ effects: setModel.of({ ...modelOf(), snippets: data.snippets }) })
+    for (const note of data.notes) {
+      pendingResearch.push({ paragraph: note.paragraph, notes: [{ text: note.text, quote: note.quote, kind: 'claim' }], links: [] })
+    }
+    tryReply()
   })
   source.addEventListener('review', event => {
     pendingReview = { reply: JSON.parse((event as MessageEvent<string>).data) as ReviewReply }

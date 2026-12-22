@@ -4,6 +4,7 @@
 
 import { initStatuses, markHeadings } from './coverage'
 import { hashText } from './paths'
+import { keysOf, type Snippet } from './research'
 import type { Brief, TopicStatus } from './types'
 
 export type Draft = {
@@ -22,6 +23,13 @@ export type Draft = {
   dismissed: string[]
   // The blocks that the accept key inserted. A draft from before this field has none.
   scaffolds?: string[]
+  // The facts that research confirmed, each with its source.
+  facts?: string[]
+  // The blocks of code that research found.
+  snippets?: Snippet[]
+  // The keys of the sections that research read, or that were in the text
+  // when the draft began.
+  researched?: string[]
 }
 
 // Tells if the document file has the same text as when the draft began.
@@ -43,5 +51,8 @@ export const startDraft = (abs: string, brief: Brief, fileText: string | null, k
     skippedQuestions: base?.skippedQuestions ?? [],
     dismissed: base?.dismissed ?? [],
     scaffolds: base?.scaffolds ?? [],
+    facts: base?.facts ?? [],
+    snippets: base?.snippets ?? [],
+    researched: base?.researched ?? keysOf(text),
   }
 }

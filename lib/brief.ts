@@ -4,11 +4,12 @@
 
 import { isUrl, readLinks } from './links'
 import { MAX_TEMPLATE_HEADINGS } from './template'
-import type { Brief, Code, Level, Template, Topic } from './types'
+import type { Brief, Code, Level, RelatedRepo, Template, Topic } from './types'
 
 export const MAX_TOPICS = 12
 export const MAX_FACTS = 6
 export const MAX_KNOWN_LINKS = 40
+export const MAX_REPOS = 8
 export const MAX_ANSWER_CHARS = 200
 export const MAX_CODE_LINES = 40
 export const MAX_CODE_CHARS = 2000
@@ -19,6 +20,7 @@ const DIAGRAM = /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(-v2
 const HEADING = /^#{1,4} \S.{0,78}$/
 const LANG = /^[a-z0-9+#-]{0,20}$/i
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+const REPO_NAME = /^[A-Za-z0-9][\w.-]{0,39}$/
 
 // The fields of the brief that hold the answers of the person.
 const ANSWERS = ['kind', 'reader', 'goal', 'scope', 'voice'] as const
@@ -57,6 +59,24 @@ export const parseBrief = (input: unknown): BriefResult => {
     if (read.length !== input.links.length) return bad('`brief.links` must hold `text` (1 to 6 words) and an `https` `url`.')
     links = read
   }
+  let repos: RelatedRepo[] | undefined
+  if (input.repos !== undefined) {
+    if (!Array.isArray(input.repos) || input.repos.length > MAX_REPOS) {
+      return bad(`\`brief.repos\` must be a list of at most ${MAX_REPOS} entries.`)
+    }
+    repos = []
+    for (const raw of input.repos) {
+      if (!isRecord(raw) || typeof raw.name !== 'string' || !REPO_NAME.test(raw.name)) {
+        return bad('Each entry of `brief.repos` must have a `name` of letters, digits, `.`, `_`, and `-`.')
+      }
+      if (typeof raw.path !== 'string' || raw.path.trim() === '' || raw.path.length > 300 || /[\r\n]/.test(raw.path)) {
+        return bad(`\`brief.repos\`: the \`path\` of ${raw.name} must be a folder path.`)
+      }
+      if (repos.some(one => one.name === raw.name)) return bad(`\`brief.repos\` names ${raw.name} two times.`)
+      repos.push({ name: raw.name, path: raw.path.trim() })
+    }
+  }
+  if (input.web !== undefined && typeof input.web !== 'boolean') return bad('`brief.web` must be true or false.')
   const answers: Pick<Brief, (typeof ANSWERS)[number]> = {}
   for (const name of ANSWERS) {
     const value = input[name]
@@ -132,6 +152,8 @@ export const parseBrief = (input: unknown): BriefResult => {
   const brief: Brief = { topics, ...answers }
   if (template !== undefined) brief.template = template
   if (links !== undefined && links.length > 0) brief.links = links
+  if (repos !== undefined && repos.length > 0) brief.repos = repos
+  if (input.web === true) brief.web = true
   return { isValid: true, brief }
 }
 

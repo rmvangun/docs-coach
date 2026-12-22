@@ -7,6 +7,7 @@ import type { Staleness, Tracked } from './fresh'
 import type { Brief } from './types'
 import type { RawLink } from './links'
 import type { RawNote } from './notes'
+import type { ResearchNote, Snippet } from './research'
 
 // A request to open a doc. The hooks module writes it after it checked
 // the path and the brief.
@@ -25,7 +26,8 @@ export type OpenRequest = {
 export type OpenAnswer = { url: string } | { error: string }
 
 export type Request =
-  | { id: string; kind: 'coverage'; brief: Brief; text: string }
+  // `known` holds the facts that research confirmed.
+  | { id: string; kind: 'coverage'; brief: Brief; text: string; known?: string[] }
   | { id: string; kind: 'rework'; brief: Brief; text: string }
   | {
       id: string
@@ -42,6 +44,7 @@ export type Request =
       // False for a paragraph that holds only a block that the plugin
       // inserted: the claim check skips it.
       checkClaims: boolean
+      known?: string[]
     }
   // The known links of the brief over the whole draft, without the model.
   | {
@@ -55,6 +58,8 @@ export type Request =
     }
   | { id: string; kind: 'fresh'; abs: string; blocks: Tracked[] }
   | { id: string; kind: 'save'; abs: string; text: string }
+  // Checks one section of the draft against the repositories and the web.
+  | { id: string; kind: 'research'; abs: string; brief: Brief; heading: string; section: string; known: string[] }
   // Adds one word to the word list of the repository that holds the doc.
   | { id: string; kind: 'word'; abs: string; word: string }
 
@@ -65,6 +70,7 @@ export type Answer =
   | { id: string; ok: true; kind: 'review'; notes: RawNote[]; links: RawLink[] }
   | { id: string; ok: true; kind: 'links'; links: RawLink[] }
   | { id: string; ok: true; kind: 'fresh'; stale: Staleness[] }
+  | { id: string; ok: true; kind: 'research'; notes: ResearchNote[]; facts: string[]; snippets: Snippet[] }
   | { id: string; ok: true; kind: 'save' }
   | { id: string; ok: true; kind: 'word'; words: string[] }
 

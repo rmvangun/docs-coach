@@ -14,7 +14,7 @@ export type Files = {
 const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'target', 'vendor', '.git', '.next', '.cache', '__pycache__', '.venv', 'venv'])
 const SOURCE = /\.(ts|tsx|mts|js|jsx|mjs|cjs|py|go|rs|rb|sh|bash|java|kt|json|ya?ml|toml|ini|cfg)$|(^|\/)(Makefile|Dockerfile|Containerfile|justfile)$/
 // A data file with a name that suggests a credential stays out of the text.
-const SECRET_FILE = /(^|\/)[^/]*(secret|credential|token|passw|private|auth|\.pem|\.key)[^/]*\.(json|ya?ml|toml|ini|cfg|pem|key)$/i
+export const SECRET_FILE = /(^|\/)[^/]*(secret|credential|token|passw|private|auth|\.pem|\.key)[^/]*\.(json|ya?ml|toml|ini|cfg|pem|key)$/i
 const SKIP_FILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[\w.-]*\.json|.*\.min\.js|.*\.d\.ts)$/
 const MAX_FILES = 2000
 const MAX_DEPTH = 4

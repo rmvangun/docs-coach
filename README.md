@@ -81,6 +81,17 @@ already has text starts rework mode.
   ports in the source, and it never runs a command. When a check is
   unsure, it gives no note. A note about a claim comes before a note about
   wording, and at most 2 notes show.
+- **Research.** When you leave a section, save, or stop for about 75
+  seconds, the coach researches the new text of one section. It searches
+  the repository of the doc and the related repositories of the brief
+  with `git grep`, and it runs no code of a repository. When you allowed
+  web search in the plan, it also searches the web, at most 2 times for
+  one section. A statement that the search confirms becomes a fact for
+  the later checks, so the coach does not ask you to check it. A
+  statement that the search contradicts gets a note that names the
+  problem. A statement that the search cannot settle gets nothing. The
+  coach reads each section text one time, and it waits 30 seconds between
+  two sections.
 - **Stale blocks.** The editor marks a block that the accept key added when
   its source file has changed since. The mark is a bar beside the block,
   with a note. The note names the file and gives no words. The new block
@@ -160,6 +171,11 @@ Tab with the caret in the paragraph or in the blank line under it, or
 click the ghost twice, to add it. One undo removes it. The block is a
 verbatim part of a repository file, so the coach does not write commands.
 
+Research adds blocks to this set. When the search finds a block of code
+for a statement of the section, in the repository of the doc or in a
+related repository, the hooks module reads that block from the file, and
+the editor can show it under a lead-in paragraph.
+
 ### Copy, cut, paste, and drop
 
 Copy, cut, paste, and drop work as in any editor, with the keyboard, the
@@ -214,7 +230,12 @@ the next open starts again from the file.
   token in the URL, and the server checks the `Host` and `Origin`
   headers.
 - `write_open` refuses a path that is not in a working folder of the
-  session.
+  session, and a related repository that is not in one.
+- Research reads only the repository of the doc and the related
+  repositories of the brief. It does not show the model a file or a line
+  that looks like a secret.
+- A web search sends words of the draft to the search service. The coach
+  searches the web only when you said yes in the plan.
 - The plugin holds no key. The server has no model: it passes each check
   to the hooks module of the session.
 
@@ -238,7 +259,7 @@ To try a change, start Claude Code with `claude --plugin-dir .`.
 | Path | Content |
 | --- | --- |
 | `hooks/register.ts` | The `write_open` tool, the model checks, and the save. |
-| `lib/` | Pure logic: brief, template, coverage, rework, notes, claims, stale blocks, edit rules, links, scaffold. |
+| `lib/` | Pure logic: brief, template, coverage, rework, notes, claims, research, stale blocks, edit rules, links, scaffold. |
 | `src/server/` | The editor server. |
 | `src/editor/` | The editor page and its rules. |
 | `skills/write/` | The `/write` skill. |

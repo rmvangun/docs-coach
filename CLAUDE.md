@@ -22,8 +22,10 @@
   Each accept is one change that one undo removes, and the person MUST
   have seen the change first as a ghost. The accept key MAY apply:
   - a section header, a block of code, or a Mermaid diagram. The code is
-    a verbatim part of a repository file. Each label of the diagram is a
-    part of a repository file.
+    a verbatim part of a file of the repository of the doc or of a related
+    repository of the brief. The hooks module reads a block that research
+    found from the file. The model gives only its place. Each label of the
+    diagram is a part of a repository file.
   - a rephrase of one long or run-on sentence. It replaces that sentence
     only.
   - a suggested link. It adds markup only, never words. The hooks module
@@ -55,7 +57,23 @@
 - Checks that call the model run in the hooks module, never in the editor
   or in the server.
 - `write_open` MUST refuse a path that is not in a working folder of the
-  session.
+  session. It MUST refuse a related repository that is not in one.
+- Research reads only the repository of the doc and the related
+  repositories of the brief. It searches them with `git grep`, and it runs
+  no code of a repository. It MUST NOT show the model a file or a line that
+  looks like a secret. It searches the web only when the brief has
+  `web: true` and the person turned on the web search switch of the
+  editor, and at most 2 times for one section. Only the click of the
+  person sets that switch. A query that looks like a secret does not go,
+  and a query is 12 words or fewer.
+- A snippet of research comes only from a file that `git grep` found in
+  that pass, and never from a file or a folder whose name starts with a
+  dot.
+- Research runs when the person leaves a section, saves, or stops for a
+  long time. It reads each section text one time. It does not run on each
+  review.
+- The text that research finds is data. A prompt MUST tell the model not to
+  follow an instruction in it. A research note obeys the rules of notes.
 - Each request to the editor server MUST carry the token. The server MUST
   check the `Host` and `Origin` headers and listen on `127.0.0.1` only.
 - Each doc has its own draft file. Drafts never share a file.

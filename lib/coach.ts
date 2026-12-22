@@ -68,6 +68,10 @@ export const COVER_SYSTEM = [
   '160 characters that name the detail to check. Never write a sentence that the person could',
   'copy into the draft.',
   '',
+  'A detail that the facts of a topic do not name is not a contradiction: the state is not',
+  '"check" for it. The prompt may list "Confirmed facts", which a search of the repositories',
+  'found. A detail that agrees with a confirmed fact is never "check".',
+  '',
   ...READER_RULE,
   '',
   `The line "${SCAFFOLD_MARK}" marks a block that the person did not write. It tells the`,
@@ -78,8 +82,11 @@ export const COVER_SYSTEM = [
   'topic of the list.',
 ].join('\n')
 
-export const coverPrompt = (brief: Brief, text: string): string =>
-  parts([readerText(brief), `Topics:\n${briefText(brief)}`, `Draft text (the person's own words):\n<<<\n${clip(text)}\n>>>`])
+// The facts that research confirmed in the repositories, or '' for none.
+const knownText = (known: string[]): string => (known.length === 0 ? '' : `Confirmed facts:\n${list(known)}`)
+
+export const coverPrompt = (brief: Brief, text: string, known: string[] = []): string =>
+  parts([readerText(brief), `Topics:\n${briefText(brief)}`, knownText(known), `Draft text (the person's own words):\n<<<\n${clip(text)}\n>>>`])
 
 export const REVIEW_SYSTEM = [
   'You read one paragraph of a draft that a person writes. You leave at most two short notes',
@@ -114,6 +121,9 @@ export const REVIEW_SYSTEM = [
   'When the prompt has a "Voice:" line, the person chose that voice. Leave no note on wording',
   'that fits it, note a sentence that breaks it, and write each "rephrase" in it.',
   '',
+  'The prompt may list "Confirmed facts", which a search of the repositories found. Leave no',
+  '"claim" note on a statement that a confirmed fact supports.',
+  '',
   'When the prompt says "Notes: none", give "notes": [].',
 ].join('\n')
 
@@ -129,6 +139,8 @@ export type ReviewInput = {
   known: RawLink[]
   // False when the board of notes is full.
   wantNotes: boolean
+  // The facts that research confirmed.
+  confirmed?: string[]
 }
 
 export const reviewPrompt = (input: ReviewInput): string =>
@@ -136,6 +148,7 @@ export const reviewPrompt = (input: ReviewInput): string =>
     `File: ${input.path}`,
     readerText(input.brief),
     `Topics and facts of the repository:\n${briefText(input.brief)}`,
+    knownText(input.confirmed ?? []),
     `Files of the repository:\n${list(input.files)}`,
     `URLs that the research found:\n${list(input.known.map(one => `${one.text}: ${one.url}`))}`,
     `Names already linked:\n${list(input.linked)}`,

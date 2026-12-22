@@ -378,7 +378,7 @@ const clipLine = (line: string): string => (line.length > 200 ? `${line.slice(0,
 
 // A line that may hold a credential. The excerpts that go to the model
 // never include one.
-const SECRET_LINE = /secret|token|passw|credential|api[_-]?key|private[_-]?key|auth|\b(AKIA|ghp_|gho_|github_pat_|sk-|xox[abp]-)|[A-Za-z0-9+/=_-]{32,}/i
+export const SECRET_LINE = /secret|token|passw|credential|api[_-]?key|private[_-]?key|auth|\b(AKIA|ghp_|gho_|github_pat_|sk-|xox[abp]-)|[A-Za-z0-9+/=_-]{32,}/i
 
 // The lines of `text` that hold a word of the claim, for the model to read.
 export const excerptsFor = (claim: Claim, text: string): string[] => {

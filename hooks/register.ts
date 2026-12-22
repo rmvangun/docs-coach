@@ -13,9 +13,34 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
-import { CLAIM_SYSTEM, checkClaim, claimPrompt, excerptsFor, extractClaims, parseClaimReply, type Claim } from '../lib/claims'
+import { CLAIM_SYSTEM, SECRET_LINE, checkClaim, claimPrompt, excerptsFor, extractClaims, parseClaimReply, type Claim } from '../lib/claims'
 import { BLOCKS_MAX, staleOf, type Staleness } from '../lib/fresh'
-import { factsText, gatherRepo, packageName, repoRootOf, type Files } from '../lib/repo'
+import { SECRET_FILE, SECRET_PATH, factsText, gatherRepo, packageName, repoRootOf, type Files } from '../lib/repo'
+import {
+  MAX_KNOWN_FACTS,
+  MAX_WEB,
+  PLAN_SYSTEM,
+  RESEARCH_SECTION_MAX,
+  VERDICT_SYSTEM,
+  WEB_TEXT_MAX,
+  excerptText,
+  factFor,
+  noteFor,
+  parseGrep,
+  rankExcerpts,
+  webQuery,
+  withoutSecrets,
+  parsePlan,
+  parseVerdicts,
+  planPrompt,
+  snippetFrom,
+  verdictPrompt,
+  type Evidence,
+  type Excerpt,
+  type ResearchNote,
+  type Snippet,
+  type Statement,
+} from '../lib/research'
 import { readTemplate } from '../lib/template'
 import { COVER_SYSTEM, REVIEW_SYSTEM, REWORK_SYSTEM, REWORK_TEXT_MAX, coverPrompt, parseReview, reviewPrompt, reworkPrompt } from '../lib/coach'
 import { parseCoverReply } from '../lib/coverage'
@@ -36,7 +61,7 @@ import { proseOf, wordsOf } from '../lib/text'
 import { UNKNOWN_KIND } from '../lib/answers'
 import { WORDS_FILE, addWordToFile, isValidWord, parseWords } from '../lib/words'
 import type { Answer, OpenRequest, Request } from '../lib/spool'
-import type { Brief } from '../lib/types'
+import type { Brief, RelatedRepo } from '../lib/types'
 import type { Repo } from '../lib/claims'
 
 type Dollar = EngineInterface
@@ -66,7 +91,12 @@ export const register: Register = on => {
         '(`code`), a Mermaid diagram (`mermaid`), and a question (`ask`). The brief may name a',
         '`template`: a file of the repository, an example doc that the new doc follows. The topics',
         'then follow the order of its sections, and a topic may have a `mermaid` diagram only in a',
-        'section where the template has one. The path MUST be in a working folder of the session.',
+        'section where the template has one. The brief may list `repos`: the related repositories',
+        'that the doc tells facts about, such as the project that the doc builds on. When the person',
+        'leaves a section, the coach searches them and the repository of the doc to check what the',
+        'person wrote. Each is a folder in a working folder of the session. Set `web` to true only',
+        'after the person agreed that the coach may search the web: a query holds words of the draft.',
+        'The path MUST be in a working folder of the session.',
         'Returns a URL to open in the Browser pane. Do not write any text into the file.',
       ].join(' '),
       inputSchema: {
@@ -86,6 +116,23 @@ export const register: Register = on => {
                 description: 'The example doc that the new doc follows. The `heading` of each topic is a section header of it.',
                 properties: { source: { type: 'string', description: 'A file of the repository.' } },
                 required: ['source'],
+              },
+              repos: {
+                type: 'array',
+                description:
+                  'At most 8 related repositories that the coach may search. Each is a local checkout in a working folder of the session.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string', description: 'The short name of the repository, such as "core".' },
+                    path: { type: 'string', description: 'The folder of the local checkout.' },
+                  },
+                  required: ['name', 'path'],
+                },
+              },
+              web: {
+                type: 'boolean',
+                description: 'True when the person agreed that the coach may search the web to check the draft.',
               },
               links: {
                 type: 'array',
@@ -246,6 +293,18 @@ const openDoc = async (
     brief = parseBrief({ ...brief.brief, template: found })
     if (!brief.isValid) return { error: `The brief is not valid: ${brief.reason}` }
   }
+  if (brief.brief.repos !== undefined) {
+    const repos: RelatedRepo[] = []
+    for (const one of brief.brief.repos) {
+      const folder = await inside($, resolvePath(cwd, one.path, userHome))
+      if ('error' in folder) {
+        return { error: `The repository ${one.name} (${one.path}) is not in a working folder. Ask the person to add its folder to the session, or leave it out.` }
+      }
+      if (!(await $.fs.exists(folder.real))) return { error: `The repository ${one.name} (${one.path}) does not exist.` }
+      repos.push({ name: one.name, path: folder.real })
+    }
+    brief.brief.repos = repos
+  }
   for (const topic of brief.brief.topics) {
     if (topic.source === undefined) continue
     const source = await inside($, resolvePath(cwd, topic.source, userHome))
@@ -292,12 +351,15 @@ const wordListOf = async ($: Dollar, abs: string): Promise<string[]> => {
   }
 }
 
-// The loop that answers the requests of the editor server. A model call
-// runs alone, one after the other, so that the session never has two of
-// them from this plugin at once. A save and a freshness check run at once.
+// The loop that answers the requests of the editor server. The checks that
+// call the model run one after the other. Research has its own line,
+// because one pass takes many seconds and a review must not wait for it.
+// So the session has at most two model calls from this plugin at once. A
+// save and a freshness check run at once.
 const startLoop = ($: Dollar, dir: string): (() => void) => {
   const seen = new Set<string>()
   let chain: Promise<void> = Promise.resolve()
+  let researchChain: Promise<void> = Promise.resolve()
   let isTicking = false
   const handle = async (name: string): Promise<void> => {
     const file = `${dir}/${name}`
@@ -329,6 +391,7 @@ const startLoop = ($: Dollar, dir: string): (() => void) => {
         const isQuick = ['req-save-', 'req-fresh-', 'req-lnk-', 'req-word-'].some(prefix => entry.name.startsWith(prefix))
         const run = () => handle(entry.name).finally(() => seen.delete(entry.name))
         if (isQuick) void run()
+        else if (entry.name.startsWith('req-res-')) researchChain = researchChain.then(run)
         else chain = chain.then(run)
       }
     } finally {
@@ -351,7 +414,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
     const reply = await $.model.complete({
       model,
       system: COVER_SYSTEM,
-      prompt: coverPrompt(brief.brief, proseOf(request.text)),
+      prompt: coverPrompt(brief.brief, proseOf(request.text), knownOf(request.known)),
       maxTokens: 1200,
       effort: 'low',
       timeoutMs: 40_000,
@@ -363,6 +426,7 @@ const answerFor = async ($: Dollar, request: Request): Promise<Answer> => {
   if (request.kind === 'review') return review($, request)
   if (request.kind === 'links') return links($, request)
   if (request.kind === 'fresh') return fresh($, request)
+  if (request.kind === 'research') return research($, request)
   throw new Error(UNKNOWN_KIND)
 }
 
@@ -472,6 +536,7 @@ const review = async ($: Dollar, request: Extract<Request, { kind: 'review' }>):
         linked,
         known,
         wantNotes: request.wantNotes === true,
+        confirmed: knownOf(request.known),
       }),
       maxTokens: 1200,
       effort: 'low',
@@ -602,6 +667,179 @@ const modelClaims = async ($: Dollar, unclear: Claim[], repo: Repo): Promise<{ c
     if (one !== undefined) found.push({ claim, text: one.text })
   }
   return found
+}
+
+// The confirmed facts that a request carries.
+const knownOf = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : []).filter((one): one is string => typeof one === 'string' && one.length <= 400).slice(0, MAX_KNOWN_FACTS)
+
+const GREP_SKIP = ['.claude/', '.github/', 'node_modules/', 'vendor/', 'dist/', '*.lock', 'package-lock.json', 'go.sum', '*.min.js', '*.svg']
+
+// Searches the tracked files of one repository for the terms, as literal
+// text. It runs `git grep` only, which reads files and runs no code of the
+// repository. A folder that is not a git repository gives nothing.
+const grepRepo = async ($: Dollar, repo: RelatedRepo, terms: string[]): Promise<Excerpt[]> => {
+  try {
+    const argv = ['git', '-C', repo.path, 'grep', '-n', '-I', '-i', '-F', '--max-count=3', '-C', '2']
+    for (const term of terms) argv.push('-e', term)
+    argv.push('--', '.', ...GREP_SKIP.map(one => `:(exclude)${one}`))
+    const ran = await $.process.run(argv, { timeoutMs: 10_000 })
+    if (ran.exitCode !== 0) return []
+    const found = parseGrep(repo.name, ran.stdout.slice(0, 400_000))
+      .filter(one => !SECRET_FILE.test(one.path) && !SECRET_PATH.test(one.path))
+      .map(one => withoutSecrets(one, SECRET_LINE))
+      .filter(one => one !== undefined)
+    return rankExcerpts(found, terms).slice(0, 8)
+  } catch {
+    return []
+  }
+}
+
+// Takes excerpts from each repository in turn, so that one repository with
+// many matches does not hide the others.
+const interleave = (lists: Excerpt[][]): Excerpt[] => {
+  const all: Excerpt[] = []
+  const longest = Math.max(0, ...lists.map(one => one.length))
+  for (let i = 0; i < longest; i++) for (const list of lists) if (list[i] !== undefined) all.push(list[i] as Excerpt)
+  return all
+}
+
+// Searches the web for `query` with the WebSearch tool of the session.
+// The call asks nobody, so the caller runs it only when the brief allows
+// web search and the person turned on the switch of the editor. The
+// result is data for the model.
+const webText = async ($: Dollar, query: string): Promise<string> => {
+  try {
+    // The WebSearch input of the types that `tsc` reads needs `mode`, and
+    // the types that `claude plugin validate` reads do not have it, so the
+    // input has no one type that each of them accepts.
+    const input = { tool: 'WebSearch', query, mode: 'standard' }
+    const call = await $.tool.call(input as never)
+    const results = (call.result as { results?: unknown } | null | undefined)?.results
+    const parts: string[] = []
+    for (const one of Array.isArray(results) ? results : []) {
+      if (typeof one === 'string') parts.push(one)
+      const hits = (one as { content?: unknown } | null)?.content
+      for (const hit of Array.isArray(hits) ? (hits as { title?: unknown; url?: unknown; snippet?: unknown }[]) : []) {
+        parts.push([hit?.title, hit?.url, hit?.snippet].filter(part => typeof part === 'string').join('\n'))
+      }
+    }
+    return parts.join('\n').slice(0, WEB_TEXT_MAX)
+  } catch {
+    return ''
+  }
+}
+
+// The repositories that research reads: the repository of the doc, then the
+// related repositories of the brief. Each is in a working folder now.
+const reposFor = async ($: Dollar, brief: Brief, folder: string): Promise<RelatedRepo[]> => {
+  const cwd: string = await $.session.cwd()
+  const repos: RelatedRepo[] = []
+  const own = await inside($, await repoRootOf(filesOf($), folder, cwd))
+  if (!('error' in own)) repos.push({ name: own.real.slice(own.real.lastIndexOf('/') + 1) || 'doc', path: own.real })
+  for (const one of brief.repos ?? []) {
+    const place = await inside($, one.path)
+    if ('error' in place || repos.some(other => other.path === place.real)) continue
+    repos.push({ name: repos.some(other => other.name === one.name) ? `${one.name}-2` : one.name, path: place.real })
+  }
+  return repos
+}
+
+// Reads the part of a repository file that the model picked. The text is a
+// verbatim part of the file, so the model gives no word of it. It refuses
+// a file or a folder whose name starts with a dot.
+const snippetFor = async (
+  $: Dollar,
+  repo: RelatedRepo,
+  pick: { path: string; from: number; to: number; title: string },
+  fact: string,
+): Promise<Snippet | undefined> => {
+  if (SECRET_FILE.test(pick.path) || SECRET_PATH.test(pick.path)) return undefined
+  const place = await inside($, `${repo.path}/${pick.path}`)
+  if ('error' in place || !isUnder(place.real, repo.path) || !(await $.fs.exists(place.real))) return undefined
+  const text: string = await $.fs.read(place.real)
+  if (text.length > SOURCE_MAX) return undefined
+  const code = snippetFrom(text, pick.path, pick.from, pick.to)
+  if (code === undefined || SECRET_LINE.test(code.text)) return undefined
+  return { title: pick.title, source: `${repo.name}:${pick.path}`, fact, code }
+}
+
+// Checks one section of the draft against the repository of the doc, the
+// related repositories of the brief, and the web when the brief allows
+// it. A confirmed statement gives a fact for the coach. A contradicted
+// statement gives a note. A statement that the material does not decide
+// gives nothing.
+const research = async ($: Dollar, request: Extract<Request, { kind: 'research' }>): Promise<Answer> => {
+  const brief = parseBrief(request.brief)
+  if (!brief.isValid || typeof request.abs !== 'string' || typeof request.section !== 'string' || typeof request.heading !== 'string') {
+    throw new Error('The request is not valid.')
+  }
+  const id = request.id
+  const empty: Answer = { id, ok: true, kind: 'research', notes: [], facts: [], snippets: [] }
+  const place = await inside($, request.abs)
+  if ('error' in place) throw new Error(place.error)
+  const folder = place.real.slice(0, place.real.lastIndexOf('/')) || '/'
+  const repos = await reposFor($, brief.brief, folder)
+  const section = request.section.slice(0, RESEARCH_SECTION_MAX)
+  const model: string = await $.session.model()
+  const plan = await $.model.complete({
+    model,
+    system: PLAN_SYSTEM,
+    prompt: planPrompt({ heading: request.heading.slice(0, 120), section, repos: repos.map(one => one.name), known: knownOf(request.known) }),
+    maxTokens: 900,
+    effort: 'low',
+    timeoutMs: 40_000,
+  })
+  if (!plan.isAnswered) throw new Error('The model gave no answer.')
+  const statements: Statement[] = parsePlan(plan.text, section)
+  if (statements.length === 0) return empty
+  const evidence: Evidence[] = []
+  let searches = 0
+  // The files that the search found. A snippet comes only from one of them.
+  const searched = new Set<string>()
+  for (const statement of statements) {
+    const found = interleave(await Promise.all(repos.map(repo => grepRepo($, repo, statement.terms))))
+    for (const one of found) searched.add(`${one.repo}:${one.path}`)
+    const excerpts = excerptText(found)
+    let web = ''
+    if (brief.brief.web === true && request.web === true && statement.web !== undefined && excerpts === '' && searches < MAX_WEB) {
+      const query = webQuery(statement.web, SECRET_LINE)
+      if (query !== undefined) {
+        searches += 1
+        web = await webText($, query)
+      }
+    }
+    evidence.push({ statement, excerpts, web })
+  }
+  if (evidence.every(one => one.excerpts === '' && one.web === '')) return empty
+  const reply = await $.model.complete({
+    model,
+    system: VERDICT_SYSTEM,
+    prompt: verdictPrompt(evidence),
+    maxTokens: 1500,
+    effort: 'low',
+    timeoutMs: 60_000,
+  })
+  if (!reply.isAnswered) throw new Error('The model gave no answer.')
+  const { verdicts, picks } = parseVerdicts(reply.text, statements.length)
+  const facts: string[] = []
+  const notes: ResearchNote[] = []
+  for (const verdict of verdicts) {
+    const one = evidence[verdict.n - 1]
+    if (one === undefined || (one.excerpts === '' && one.web === '')) continue
+    if (verdict.state === 'confirmed') facts.push(factFor(verdict))
+    const note = noteFor(verdict, one.statement, section)
+    if (note !== undefined && notes.length < MAX_VISIBLE) notes.push(note)
+  }
+  const snippets: Snippet[] = []
+  for (const pick of picks) {
+    const repo = repos.find(one => one.name === pick.repo)
+    if (repo === undefined || !searched.has(`${pick.repo}:${pick.path}`)) continue
+    const fact = verdicts.find(one => one.n === pick.n && one.state === 'confirmed')?.fact ?? ''
+    const snippet = await snippetFor($, repo, pick, fact).catch(() => undefined)
+    if (snippet !== undefined) snippets.push(snippet)
+  }
+  return { id, ok: true, kind: 'research', notes, facts, snippets }
 }
 
 // Compares each block that the plugin inserted with its source file now.

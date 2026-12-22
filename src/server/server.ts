@@ -19,6 +19,7 @@ import { startDraft, type Draft } from '../../lib/draft'
 import { DISMISSED_MAX, headingsOf, linkedNames } from '../../lib/links'
 import { GATE, MAX_VISIBLE, NoteGate } from '../../lib/notes'
 import { draftName, hashText } from '../../lib/paths'
+import { firstDiff, mergeFacts, mergeSnippets, nextSection, readSnippets, sectionKey, type Section } from '../../lib/research'
 import type { Answer, OpenRequest, Request } from '../../lib/spool'
 import { isRework, isReworkShape, mapReworkLines, statusesFromRework, type Rework } from '../../lib/rework'
 import { proseOf, scaffoldLineMap, withoutScaffolds } from '../../lib/text'
@@ -45,6 +46,12 @@ const COVER_URGENT_GAP_MS = 3000
 const COVER_MIN_CHARS = 20
 const WAIT_MODEL_MS = 70_000
 const WAIT_SAVE_MS = 15_000
+// Research waits this long between two passes, and it reads the section
+// that the person writes after this long with no edit.
+const RESEARCH_GAP_MS = 30_000
+const RESEARCH_PAUSE_MS = 75_000
+const WAIT_RESEARCH_MS = 150_000
+const RESEARCHED_MAX = 400
 const FRESH_PAUSE_MS = 1500
 const FRESH_EVERY_MS = 5000
 
@@ -129,6 +136,11 @@ type Doc = {
   isRescan: boolean
   // The names that the page showed when it asked for the newest pass.
   offered: string[]
+  isResearching: boolean
+  lastResearchAt: number
+  researchTimer: NodeJS.Timeout | undefined
+  // The place of the newest edit, for the research pass.
+  lastEditAt: number | undefined
 }
 
 const docs = new Map<string, Doc>()
@@ -178,6 +190,10 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     isScanning: false,
     isRescan: false,
     offered: [],
+    isResearching: false,
+    lastResearchAt: 0,
+    researchTimer: undefined,
+    lastEditAt: undefined,
   }
   // A new base text needs a new coverage check, even when the text is the
   // same as the text that the last check read.
@@ -205,6 +221,8 @@ const stateOf = (doc: Doc) => ({
   isRework: doc.isRework,
   rework: doc.rework ?? null,
   words: doc.words,
+  snippets: doc.draft.snippets ?? [],
+  web: doc.draft.web === true,
   isSaved: hashText(doc.draft.text) === doc.draft.baseHash,
 })
 
@@ -232,8 +250,11 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
   doc.lastCheckAt = Date.now()
   send(doc, 'busy', { what: 'coverage' })
   try {
-    const kind = doc.isRework ? 'rework' : 'coverage'
-    const answer = await ask({ id: newId('cov'), kind, brief: doc.brief, text: own }, WAIT_MODEL_MS)
+    const id = newId('cov')
+    const answer = await ask(
+      doc.isRework ? { id, kind: 'rework', brief: doc.brief, text: own } : { id, kind: 'coverage', brief: doc.brief, text: own, known: doc.draft.facts ?? [] },
+      WAIT_MODEL_MS,
+    )
     if (answer.ok && answer.kind === 'rework' && isReworkShape(answer.rework, doc.brief)) {
       doc.lastChecked = text
       // The result counts the lines of `own`. The editor shows `text`.
@@ -259,6 +280,65 @@ const checkCoverage = async (doc: Doc): Promise<void> => {
     doc.isChecking = false
     send(doc, 'idle', { what: 'coverage' })
     if (doc.draft.text !== doc.lastChecked) scheduleCoverage(doc)
+  }
+}
+
+// ---- research -----------------------------------------------------------
+
+// Starts a research pass on the first section that is ready, or sets a
+// timer for it. `editAt` is the place of the newest edit. The section that
+// holds it waits, because the person still writes it. Without `editAt`,
+// each section is ready: the person saved, or stopped for a long time.
+const scheduleResearch = (doc: Doc, editAt?: number): void => {
+  if (doc.researchTimer !== undefined) clearTimeout(doc.researchTimer)
+  doc.researchTimer = undefined
+  const later = (wait: number, at?: number): void => {
+    doc.researchTimer = setTimeout(() => scheduleResearch(doc, at), wait)
+    doc.researchTimer.unref()
+  }
+  const done = new Set(doc.draft.researched ?? [])
+  const section = nextSection(doc.draft.text, done, editAt)
+  if (section === undefined) {
+    if (editAt !== undefined && nextSection(doc.draft.text, done) !== undefined) later(RESEARCH_PAUSE_MS)
+    return
+  }
+  // A pass that runs now calls this function again when it ends.
+  if (doc.isResearching) return
+  const wait = doc.lastResearchAt + RESEARCH_GAP_MS - Date.now()
+  if (wait > 0) return later(wait, editAt)
+  void research(doc, section)
+}
+
+const research = async (doc: Doc, section: Section): Promise<void> => {
+  doc.isResearching = true
+  doc.lastResearchAt = Date.now()
+  // A section is read one time, also when the pass fails.
+  doc.draft.researched = [...(doc.draft.researched ?? []), sectionKey(section)].slice(-RESEARCHED_MAX)
+  try {
+    const answer = await ask(
+      { id: newId('res'), kind: 'research', abs: doc.abs, brief: doc.brief, heading: section.heading, section: section.text, known: doc.draft.facts ?? [], web: doc.draft.web === true },
+      WAIT_RESEARCH_MS,
+    )
+    if (!answer.ok || answer.kind !== 'research') return
+    const facts = Array.isArray(answer.facts) ? answer.facts.filter(isString) : []
+    doc.draft.facts = mergeFacts(doc.draft.facts ?? [], facts)
+    doc.draft.snippets = mergeSnippets(doc.draft.snippets ?? [], readSnippets(answer.snippets))
+    const notes = (Array.isArray(answer.notes) ? answer.notes : []).filter(
+      one => isString(one?.paragraph) && isString(one.text) && isString(one.quote),
+    )
+    send(doc, 'research', { notes, snippets: doc.draft.snippets })
+    if (facts.length > 0) {
+      // A new fact can clear a "check" state, so the coverage check runs again.
+      doc.lastChecked = ''
+      scheduleCoverage(doc)
+    }
+  } catch {
+    // Research is an extra check. A pass that fails gives no note.
+  } finally {
+    doc.isResearching = false
+    doc.lastResearchAt = Date.now()
+    persist(doc)
+    if (docs.get(doc.key) === doc) scheduleResearch(doc, doc.lastEditAt)
   }
 }
 
@@ -288,6 +368,7 @@ const review = async (doc: Doc, body: ReviewBody): Promise<boolean> => {
           headings: headingsOf(doc.draft.text),
           wantNotes: body.visible < MAX_VISIBLE,
           checkClaims: !(doc.draft.scaffolds ?? []).some(one => one.includes(body.paragraph.trim())),
+          known: doc.draft.facts ?? [],
         },
         WAIT_MODEL_MS,
       )
@@ -570,12 +651,17 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     if (!Array.isArray(scaffolds) || scaffolds.length > 40 || scaffolds.some(one => !isString(one) || one.length > 20_000)) {
       return deny(400, 'scaffolds must be a list of text.')
     }
+    const editAt = firstDiff(doc.draft.text, body.text)
     doc.draft.text = body.text
     doc.draft.scaffolds = scaffolds as string[]
     doc.draft.statuses = markHeadings(doc.draft.statuses, doc.brief, body.text)
     persist(doc)
     scheduleFresh(doc)
     scheduleCoverage(doc, body.urgent === true)
+    if (editAt >= 0) {
+      doc.lastEditAt = editAt
+      scheduleResearch(doc, editAt)
+    }
     return json(res, 200, { ok: true, statuses: doc.draft.statuses })
   }
   if (url.pathname === '/api/topic') {
@@ -608,9 +694,19 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     persist(doc)
     return json(res, 200, { ok: true })
   }
+  // Only this request turns web search on. It comes from the click of the
+  // person in the editor, so the model cannot set it.
+  if (url.pathname === '/api/web') {
+    if (typeof body.on !== 'boolean') return deny(400, 'on is required.')
+    doc.draft.web = body.on && doc.brief.web === true
+    persist(doc)
+    return json(res, 200, { ok: true, web: doc.draft.web })
+  }
   if (url.pathname === '/api/save') {
     if (!isString(body.text)) return deny(400, 'text is required.')
-    return json(res, 200, await save(doc, body.text))
+    const saved = await save(doc, body.text)
+    if (saved.ok) scheduleResearch(doc)
+    return json(res, 200, saved)
   }
   if (url.pathname === '/api/word') {
     if (!isString(body.word) || !isValidWord(body.word)) return deny(400, 'A valid word is required.')

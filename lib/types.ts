@@ -37,6 +37,11 @@ export type Template = { source: string; headings: string[]; diagrams: string[] 
 // link when the person writes the name.
 export type KnownLink = { text: string; url: string }
 
+// A repository that the doc tells facts about, other than its own. `path`
+// is a folder in a working folder of the session. The research pass reads
+// it to check what the person wrote.
+export type RelatedRepo = { name: string; path: string }
+
 // The last five fields are the answers that the person gave before the
 // research. `kind` is the kind of text, such as a how-to or a blog post.
 // `reader` is who reads the doc and what they know. `goal` is what the
@@ -46,6 +51,10 @@ export type Brief = {
   topics: Topic[]
   template?: Template
   links?: KnownLink[]
+  // The related repositories that the research pass may read.
+  repos?: RelatedRepo[]
+  // True when the person allowed the research pass to search the web.
+  web?: boolean
   kind?: string
   reader?: string
   goal?: string

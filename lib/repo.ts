@@ -14,7 +14,10 @@ export type Files = {
 const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'target', 'vendor', '.git', '.next', '.cache', '__pycache__', '.venv', 'venv'])
 const SOURCE = /\.(ts|tsx|mts|js|jsx|mjs|cjs|py|go|rs|rb|sh|bash|java|kt|json|ya?ml|toml|ini|cfg)$|(^|\/)(Makefile|Dockerfile|Containerfile|justfile)$/
 // A data file with a name that suggests a credential stays out of the text.
-const SECRET_FILE = /(^|\/)[^/]*(secret|credential|token|passw|private|auth|\.pem|\.key)[^/]*\.(json|ya?ml|toml|ini|cfg|pem|key)$/i
+export const SECRET_FILE = /(^|\/)[^/]*(secret|credential|token|passw|private|auth|\.pem|\.key)[^/]*\.(json|ya?ml|toml|ini|cfg|pem|key)$/i
+// A file or a folder whose name starts with a dot, a private key, or a
+// file that tools keep credentials in. Research reads no such path.
+export const SECRET_PATH = /(^|\/)\.[^/]|(^|\/)(id_(rsa|dsa|ecdsa|ed25519)[^/]*|_netrc|htpasswd|credentials)$|\.(pem|key|p12|pfx|jks|keystore|kdbx|asc|gpg)$/i
 const SKIP_FILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[\w.-]*\.json|.*\.min\.js|.*\.d\.ts)$/
 const MAX_FILES = 2000
 const MAX_DEPTH = 4

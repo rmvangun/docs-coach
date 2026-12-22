@@ -255,6 +255,13 @@ describe('draft', () => {
     expect(startDraft('/work/README.md', brief, before, legacy).dismissed).toEqual([])
   })
 
+  test('web search starts off, and only a kept draft that had it on keeps it on', async () => {
+    const asked = { ...brief, web: true }
+    expect(startDraft('/work/README.md', asked, before, undefined).web).toBe(false)
+    expect(startDraft('/work/README.md', asked, before, { ...kept(), web: true }).web).toBe(true)
+    expect(startDraft('/work/README.md', asked, '', { ...kept(), web: true }).web).toBe(false)
+  })
+
   test('starts again from the file when the file is gone', async () => {
     const draft = startDraft('/work/README.md', brief, null, kept())
     expect(draft.text).toBe('')

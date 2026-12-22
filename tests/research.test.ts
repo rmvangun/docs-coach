@@ -17,6 +17,7 @@ import {
   snippetFrom,
   snippetTopic,
 } from '../lib/research'
+import { SECRET_PATH } from '../lib/repo'
 
 const LONG = 'The home blueprint also inherits common services from core, including Grafana for observability and more.'
 const DOC = `# Home\n\nIntro line.\n\n## Included\n\n${LONG}\n\n\`\`\`bash\n# not a heading\nwindsor init home\n\`\`\`\n\n## Next\n\nShort.\n`
@@ -89,6 +90,20 @@ describe('secrets in an excerpt', () => {
   test('an excerpt whose match line looks like a secret goes', () => {
     const one = { repo: 'core', path: 'a.yaml', line: 4, text: '3: kind: X\n4: grafana token: abc' }
     expect(withoutSecrets(one, secret)).toBeUndefined()
+  })
+})
+
+describe('a path that research does not read', () => {
+  test('a dotfile, a dot folder, a private key, and a credential file stay out', () => {
+    for (const path of ['.env', '.npmrc', '.netrc', 'deploy/.env.production', '.ssh/config', 'keys/id_rsa', 'id_ed25519.pub', 'tls/server.pem', 'tls/server.key', 'aws/credentials', 'store.p12']) {
+      expect(SECRET_PATH.test(path)).toBe(true)
+    }
+  })
+
+  test('an ordinary file passes', () => {
+    for (const path of ['README.md', 'docs/guides/keys.md', 'kustomize/grafana/kustomization.yaml', 'pkg/credentials/provider.go', 'a.b/main.go']) {
+      expect(SECRET_PATH.test(path)).toBe(false)
+    }
   })
 })
 

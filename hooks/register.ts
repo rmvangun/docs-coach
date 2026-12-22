@@ -15,7 +15,7 @@ import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { isDrawnFrom, isQuoted, parseBrief } from '../lib/brief'
 import { CLAIM_SYSTEM, SECRET_LINE, checkClaim, claimPrompt, excerptsFor, extractClaims, parseClaimReply, type Claim } from '../lib/claims'
 import { BLOCKS_MAX, staleOf, type Staleness } from '../lib/fresh'
-import { SECRET_FILE, factsText, gatherRepo, packageName, repoRootOf, type Files } from '../lib/repo'
+import { SECRET_FILE, SECRET_PATH, factsText, gatherRepo, packageName, repoRootOf, type Files } from '../lib/repo'
 import {
   MAX_KNOWN_FACTS,
   MAX_WEB,
@@ -686,7 +686,7 @@ const grepRepo = async ($: Dollar, repo: RelatedRepo, terms: string[]): Promise<
     const ran = await $.process.run(argv, { timeoutMs: 10_000 })
     if (ran.exitCode !== 0) return []
     const found = parseGrep(repo.name, ran.stdout.slice(0, 400_000))
-      .filter(one => !SECRET_FILE.test(one.path))
+      .filter(one => !SECRET_FILE.test(one.path) && !SECRET_PATH.test(one.path))
       .map(one => withoutSecrets(one, SECRET_LINE))
       .filter(one => one !== undefined)
     return rankExcerpts(found, terms).slice(0, 8)
@@ -705,12 +705,14 @@ const interleave = (lists: Excerpt[][]): Excerpt[] => {
 }
 
 // Searches the web for `query` with the WebSearch tool of the session.
-// The call asks nobody, so the caller runs it only when the brief says
-// that the person allowed web search. The result is data for the model.
+// The call asks nobody, so the caller runs it only when the brief allows
+// web search and the person turned on the switch of the editor. The
+// result is data for the model.
 const webText = async ($: Dollar, query: string): Promise<string> => {
   try {
-    // Some builds of the engine need `mode` and others do not know it, so
-    // the input has no one type that each build accepts.
+    // The WebSearch input of the types that `tsc` reads needs `mode`, and
+    // the types that `claude plugin validate` reads do not have it, so the
+    // input has no one type that each of them accepts.
     const input = { tool: 'WebSearch', query, mode: 'standard' }
     const call = await $.tool.call(input as never)
     const results = (call.result as { results?: unknown } | null | undefined)?.results
@@ -752,7 +754,7 @@ const snippetFor = async (
   pick: { path: string; from: number; to: number; title: string },
   fact: string,
 ): Promise<Snippet | undefined> => {
-  if (SECRET_FILE.test(pick.path) || pick.path.split('/').some(part => part.startsWith('.'))) return undefined
+  if (SECRET_FILE.test(pick.path) || SECRET_PATH.test(pick.path)) return undefined
   const place = await inside($, `${repo.path}/${pick.path}`)
   if ('error' in place || !isUnder(place.real, repo.path) || !(await $.fs.exists(place.real))) return undefined
   const text: string = await $.fs.read(place.real)

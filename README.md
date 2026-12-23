@@ -132,7 +132,6 @@ fails if the files differ. After the version of `harper.js` changes, also run
 | `lib/` | Pure logic, such as coverage, claims, research, and edit rules. |
 | `src/server/` | The editor server. |
 | `src/editor/` | The editor page. |
-| `licenses/` | The notices for the code inside `harper.js`. |
 | `skills/write/` | The `/docs-coach:write` skill. |
 | `tests/` | Tests for `lib/`, run by `claude plugin test .`. |
 | `editor-tests/` | Tests with the real CodeMirror state, run by `npm test`. |

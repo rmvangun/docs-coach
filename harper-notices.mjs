@@ -1,7 +1,7 @@
-// Writes `licenses/harper.txt`: the notices for the code that `harper.js`
+// Writes `server/HARPER_NOTICES.txt`: the notices for the code that `harper.js`
 // contains but that npm does not install. This is the Rust code in the
 // WebAssembly file and the npm packages in the JavaScript bundle of Harper.
-// `npm run build` adds the file to `server/THIRD_PARTY_NOTICES.txt`.
+// `npm run build` checks that the file is for the installed version.
 //
 // Run `npm run notices:harper` after the version of `harper.js` changes. It
 // needs `git`, `cargo`, `tar`, and a network connection.
@@ -157,9 +157,8 @@ try {
     standardLibrary(),
   ])
   const unique = new Map([...npm, ...crates, ...std].map((p) => [`${p.name} ${p.version}`, p]))
-  fs.mkdirSync('licenses', { recursive: true })
   fs.writeFileSync(
-    'licenses/harper.txt',
+    'server/HARPER_NOTICES.txt',
     `Code in harper.js ${version}
 
 harper.js and its WebAssembly file (harper.wasm.br) contain the npm packages
@@ -173,7 +172,7 @@ separate notice for this data.
 
 ${renderNotices(unique.values())}`,
   )
-  console.log(`licenses/harper.txt lists ${unique.size} packages`)
+  console.log(`server/HARPER_NOTICES.txt lists ${unique.size} packages`)
 } finally {
   fs.rmSync(temp, { recursive: true, force: true })
 }

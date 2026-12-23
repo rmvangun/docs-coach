@@ -8,6 +8,13 @@ const SKIP_FOLDER = /^(node_modules|target|tests?|examples?|benches|\.git)$/
 // No license text has this line, so it always starts or ends a header.
 const RULE = '#'.repeat(78)
 
+// The terms of the Apache License 2.0, with the instructions after them. The
+// lines of the copyright owner that can follow are not a part of the match.
+const APACHE_TERMS =
+  /[ \t]*Apache License\s+Version 2\.0, January 2004.*?END OF TERMS AND CONDITIONS(?:\s+APPENDIX: How to apply.*?within third-party archives\.)?/gs
+const APACHE_POINTER =
+  '[This file prints the terms of the Apache License 2.0 in a separate entry.]'
+
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 /** Returns true for the name of a file that holds a license or a notice. */
@@ -36,7 +43,8 @@ export function readLicenses(dir) {
 /**
  * Returns a list of the packages, then each license text one time with the
  * packages that it applies to. Texts that differ only in white space count
- * as one text. Throws if a package has no license text.
+ * as one text. The Apache terms are a text of their own, so that they do not
+ * repeat for each copyright owner. Throws if a package has no license text.
  *
  * Each package is `{ name, version, license, url, texts }`.
  */
@@ -51,8 +59,7 @@ export function renderNotices(packages) {
   }
   const blocks = new Map()
   for (const p of sorted) {
-    for (const text of p.texts) {
-      const key = text.replace(/\s+/g, ' ').trim()
+    for (const { key, text } of p.texts.flatMap(splitText)) {
       if (!key) continue
       if (!blocks.has(key)) blocks.set(key, { text: clean(text), names: new Set() })
       blocks.get(key).names.add(`${p.name} ${p.version}`)
@@ -63,6 +70,20 @@ export function renderNotices(packages) {
     ({ text, names }) => `${RULE}\n${[...names].join('\n')}\n${RULE}\n\n${text}`,
   )
   return `${list.join('\n')}\n\n${texts.join('\n\n')}\n`
+}
+
+/** Separates the Apache terms from the other lines of a license text. */
+function splitText(text) {
+  const terms = (text.match(APACHE_TERMS) ?? []).map((match) => ({
+    key: match
+      .split(/\s+APPENDIX:/)[0]
+      .toLowerCase()
+      .replace(/https?|[^a-z0-9]/g, ''),
+    text: match,
+  }))
+  const other = text.replace(APACHE_TERMS, APACHE_POINTER)
+  if (other.trim() === APACHE_POINTER) return terms
+  return [...terms, { key: other.replace(/\s+/g, ' ').trim(), text: other }]
 }
 
 function clean(text) {

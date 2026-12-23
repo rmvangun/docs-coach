@@ -5,4 +5,4 @@ server/server.mjs linguist-generated=true -diff
 server/mermaid.js linguist-generated=true -diff
 server/dictionary.js linguist-generated=true -diff
 server/THIRD_PARTY_NOTICES.txt linguist-generated=true -diff
-licenses/harper.txt linguist-generated=true -diff
+server/HARPER_NOTICES.txt linguist-generated=true -diff

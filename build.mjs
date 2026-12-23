@@ -87,18 +87,18 @@ const packages = await Promise.all(
 )
 const harper = packages.find((p) => p.name === 'harper.js')
 if (!harper) throw new Error('The built files contain no code from harper.js.')
-const harperNotices = await fs.readFile('licenses/harper.txt', 'utf-8')
+const harperNotices = await fs.readFile('server/HARPER_NOTICES.txt', 'utf-8')
 if (!harperNotices.startsWith(`Code in harper.js ${harper.version}\n`)) {
   throw new Error(
-    `licenses/harper.txt is not for harper.js ${harper.version}. Run \`npm run notices:harper\`.`,
+    `server/HARPER_NOTICES.txt is not for harper.js ${harper.version}. Run \`npm run notices:harper\`.`,
   )
 }
 const notices = `Third-party notices for Docs Coach
 
 The files in this folder contain code from the packages below. Each license
-text shows the packages that it applies to.
+text shows the packages that it applies to. HARPER_NOTICES.txt has the
+notices for the code inside harper.js and harper.wasm.br.
 
-${renderNotices(packages)}
-${harperNotices}`
+${renderNotices(packages)}`
 await fs.writeFile('server/THIRD_PARTY_NOTICES.txt', notices)
 console.log(`server/THIRD_PARTY_NOTICES.txt ${notices.length} bytes`)

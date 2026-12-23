@@ -134,3 +134,7 @@ fails if the files differ.
 | `skills/write/` | The `/docs-coach:write` skill. |
 | `tests/` | Tests for `lib/`, run by `claude plugin test .`. |
 | `editor-tests/` | Tests with the real CodeMirror state, run by `npm test`. |
+
+## License
+
+Docs Coach has the [MIT license](LICENSE).

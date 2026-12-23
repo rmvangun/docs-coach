@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node build.mjs",
     "build:wasm": "node build-wasm.mjs",
+    "notices:harper": "node harper-notices.mjs",
     "test": "node editor-tests/run.mjs",
     "check": "node build.mjs && claude plugin validate . && claude plugin test . && npx -p typescript tsc -p . && node editor-tests/run.mjs"
   },

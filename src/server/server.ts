@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import { parseBrief } from '../../lib/brief'
 import { applyCoverage, markHeadings, setSkipped } from '../../lib/coverage'
-import { blockText, insertedBlocks, trackBlocks, type Staleness } from '../../lib/fresh'
+import { blockText, insertedBlocks, trackBlocks, type Origin, type Staleness } from '../../lib/fresh'
 import { failureText } from '../../lib/answers'
 import { isValidWord } from '../../lib/words'
 import { startDraft, type Draft } from '../../lib/draft'
@@ -113,9 +113,11 @@ type Doc = {
   isChecking: boolean
   coverTimer: NodeJS.Timeout | undefined
   isSaving: boolean
+  // The absolute path of the source of each topic, by the source.
+  files: Record<string, string>
   // The source file of each block that a refresh put in the draft, by the
   // text of the block.
-  codeSources: Map<string, string>
+  codeSources: Map<string, Origin>
   // The texts in `codeSources` that are Mermaid diagrams.
   diagramTexts: Set<string>
   // The text of the code and the diagram of each topic, as the brief gave them.
@@ -178,6 +180,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
     isChecking: false,
     coverTimer: undefined,
     isSaving: false,
+    files: {},
     codeSources: new Map(),
     diagramTexts: new Set(),
     topicTexts: new Map(),
@@ -203,6 +206,7 @@ const openDoc = (request: OpenRequest): { url: string } | { error: string } => {
   doc.words = Array.isArray(request.words) ? request.words.filter(isValidWord) : []
   doc.path = request.path
   doc.brief = parsed.brief
+  doc.files = request.files ?? {}
   doc.draft = draft
   docs.set(key, doc)
   persist(doc)
@@ -440,12 +444,13 @@ const scheduleFresh = (doc: Doc): void => {
 const followRefresh = (doc: Doc): boolean => {
   let isChanged = false
   for (const topic of doc.brief.topics) {
+    const file = topic.source === undefined ? undefined : doc.files[topic.source]
     const old = doc.topicTexts.get(topic.id) ?? { code: topic.code?.text, mermaid: topic.mermaid }
     doc.topicTexts.set(topic.id, old)
     if (topic.code !== undefined && old.code !== undefined && !doc.draft.text.includes(topic.code.text)) {
       const next = doc.draft.text.includes(old.code)
         ? old.code
-        : [...doc.codeSources].find(([text, source]) => source === topic.source && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
+        : [...doc.codeSources].find(([text, origin]) => origin.file === file && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
       if (next !== undefined) {
         topic.code = { ...topic.code, text: next }
         isChanged = true
@@ -454,7 +459,7 @@ const followRefresh = (doc: Doc): boolean => {
     if (topic.mermaid !== undefined && old.mermaid !== undefined && !doc.draft.text.includes(topic.mermaid)) {
       const next = doc.draft.text.includes(old.mermaid)
         ? old.mermaid
-        : [...doc.codeSources].find(([text, source]) => source === topic.source && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
+        : [...doc.codeSources].find(([text, origin]) => origin.file === file && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0]
       if (next !== undefined) {
         topic.mermaid = next
         isChanged = true
@@ -473,6 +478,7 @@ const checkFresh = async (doc: Doc): Promise<void> => {
   const blocks = trackBlocks(
     insertedBlocks(doc.draft.scaffolds ?? []).filter(one => doc.draft.text.includes(blockText(one))),
     doc.brief,
+    doc.files,
     Object.fromEntries(doc.codeSources),
   )
   doc.isFreshing = true
@@ -485,8 +491,9 @@ const checkFresh = async (doc: Doc): Promise<void> => {
     }
     for (const one of stale) {
       const inner = one.fresh === undefined ? undefined : insertedBlocks([one.fresh])[0]
-      if (inner === undefined) continue
-      doc.codeSources.set(inner.text, one.source)
+      const origin = blocks.find(block => blockText(block) === one.block)
+      if (inner === undefined || origin === undefined) continue
+      doc.codeSources.set(inner.text, { source: origin.source, file: origin.file })
       if (inner.kind === 'mermaid') doc.diagramTexts.add(inner.text)
     }
     const key = JSON.stringify(stale)

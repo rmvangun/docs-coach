@@ -306,11 +306,13 @@ const openDoc = async (
     }
     brief.brief.repos = repos
   }
+  const files: Record<string, string> = {}
   for (const topic of brief.brief.topics) {
     if (topic.source === undefined) continue
     const source = await inside($, resolvePath(cwd, topic.source, userHome))
     if ('error' in source) return { error: `Topic "${topic.title}": the source ${topic.source} is not in a working folder.` }
     if (!(await $.fs.exists(source.real))) return { error: `Topic "${topic.title}": the source ${topic.source} does not exist.` }
+    files[topic.source] = source.abs
     if (topic.code !== undefined || topic.mermaid !== undefined) {
       const text: string = await $.fs.read(source.real)
       if (text.length > SOURCE_MAX) return { error: `Topic "${topic.title}": the source ${topic.source} is too long.` }
@@ -326,7 +328,7 @@ const openDoc = async (
   const text: string | null = exists ? await $.fs.read(place.real) : null
   if (text !== null && text.length > TEXT_MAX) return { error: `${path} is too long for the editor.` }
   const words = await wordListOf($, place.real)
-  return { request: { path, abs: place.real, brief: brief.brief, text, words } }
+  return { request: { path, abs: place.real, brief: brief.brief, files, text, words } }
 }
 
 // The place of the word list for the doc at `abs`: the root of the repository
@@ -850,14 +852,12 @@ const research = async ($: Dollar, request: Extract<Request, { kind: 'research' 
 // It reads no file outside a working folder.
 const fresh = async ($: Dollar, request: Extract<Request, { kind: 'fresh' }>): Promise<Answer> => {
   if (typeof request.abs !== 'string' || !Array.isArray(request.blocks)) throw new Error('The request is not valid.')
-  const cwd: string = await $.session.cwd()
-  const userHome = await home($)
   const stale: Staleness[] = []
   const texts = new Map<string, string | undefined>()
   for (const tracked of request.blocks.slice(0, BLOCKS_MAX)) {
-    if (typeof tracked?.source !== 'string' || typeof tracked.text !== 'string') continue
-    if (!texts.has(tracked.source)) {
-      const file = await inside($, resolvePath(cwd, tracked.source, userHome))
+    if (typeof tracked?.source !== 'string' || typeof tracked.file !== 'string' || typeof tracked.text !== 'string') continue
+    if (!texts.has(tracked.file)) {
+      const file = await inside($, tracked.file)
       let text: string | undefined = ''
       if (!('error' in file)) {
         text = undefined
@@ -866,9 +866,9 @@ const fresh = async ($: Dollar, request: Extract<Request, { kind: 'fresh' }>): P
           text = body.length > SOURCE_MAX ? '' : body
         }
       }
-      texts.set(tracked.source, text)
+      texts.set(tracked.file, text)
     }
-    const current = texts.get(tracked.source)
+    const current = texts.get(tracked.file)
     if (current === '') continue
     const one = staleOf(tracked, current)
     if (one !== undefined) stale.push(one)

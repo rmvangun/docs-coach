@@ -17,6 +17,9 @@ export type OpenRequest = {
   // The absolute path of the file, with symbolic links followed.
   abs: string
   brief: Brief
+  // The absolute path of the source of each topic, by the source as the
+  // brief gives it.
+  files: Record<string, string>
   // The text of the file, or null when the file does not exist yet.
   text: string | null
   // The words of the word list of the repository, or none.

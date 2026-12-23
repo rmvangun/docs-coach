@@ -379,12 +379,14 @@ var insertedBlocks = (scaffolds) => {
   return found.slice(0, BLOCKS_MAX);
 };
 var blockText = (block) => block.kind === "mermaid" ? mermaidBlock(block.text) : codeBlock({ lang: block.lang, text: block.text });
-var trackBlocks = (blocks, brief, known) => {
+var trackBlocks = (blocks, brief, files, known) => {
   const tracked = [];
   for (const block of blocks) {
     const topic = brief.topics.find((one) => block.kind === "mermaid" ? one.mermaid === block.text : one.code?.text === block.text);
-    const source = topic?.source ?? known[block.text];
-    if (source !== void 0) tracked.push({ ...block, source });
+    const source = topic?.source;
+    const file = source === void 0 ? void 0 : files[source];
+    const origin = source !== void 0 && file !== void 0 ? { source, file } : known[block.text];
+    if (origin !== void 0) tracked.push({ ...block, ...origin });
   }
   return tracked;
 };
@@ -724,6 +726,7 @@ var openDoc = (request) => {
     isChecking: false,
     coverTimer: void 0,
     isSaving: false,
+    files: {},
     codeSources: /* @__PURE__ */ new Map(),
     diagramTexts: /* @__PURE__ */ new Set(),
     topicTexts: /* @__PURE__ */ new Map(),
@@ -747,6 +750,7 @@ var openDoc = (request) => {
   doc.words = Array.isArray(request.words) ? request.words.filter(isValidWord) : [];
   doc.path = request.path;
   doc.brief = parsed.brief;
+  doc.files = request.files ?? {};
   doc.draft = draft;
   docs.set(key, doc);
   persist(doc);
@@ -938,17 +942,18 @@ var scheduleFresh = (doc) => {
 var followRefresh = (doc) => {
   let isChanged = false;
   for (const topic of doc.brief.topics) {
+    const file = topic.source === void 0 ? void 0 : doc.files[topic.source];
     const old = doc.topicTexts.get(topic.id) ?? { code: topic.code?.text, mermaid: topic.mermaid };
     doc.topicTexts.set(topic.id, old);
     if (topic.code !== void 0 && old.code !== void 0 && !doc.draft.text.includes(topic.code.text)) {
-      const next = doc.draft.text.includes(old.code) ? old.code : [...doc.codeSources].find(([text, source]) => source === topic.source && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
+      const next = doc.draft.text.includes(old.code) ? old.code : [...doc.codeSources].find(([text, origin]) => origin.file === file && !doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
       if (next !== void 0) {
         topic.code = { ...topic.code, text: next };
         isChanged = true;
       }
     }
     if (topic.mermaid !== void 0 && old.mermaid !== void 0 && !doc.draft.text.includes(topic.mermaid)) {
-      const next = doc.draft.text.includes(old.mermaid) ? old.mermaid : [...doc.codeSources].find(([text, source]) => source === topic.source && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
+      const next = doc.draft.text.includes(old.mermaid) ? old.mermaid : [...doc.codeSources].find(([text, origin]) => origin.file === file && doc.diagramTexts.has(text) && doc.draft.text.includes(text))?.[0];
       if (next !== void 0) {
         topic.mermaid = next;
         isChanged = true;
@@ -964,6 +969,7 @@ var checkFresh = async (doc) => {
   const blocks = trackBlocks(
     insertedBlocks(doc.draft.scaffolds ?? []).filter((one) => doc.draft.text.includes(blockText(one))),
     doc.brief,
+    doc.files,
     Object.fromEntries(doc.codeSources)
   );
   doc.isFreshing = true;
@@ -976,8 +982,9 @@ var checkFresh = async (doc) => {
     }
     for (const one of stale) {
       const inner = one.fresh === void 0 ? void 0 : insertedBlocks([one.fresh])[0];
-      if (inner === void 0) continue;
-      doc.codeSources.set(inner.text, one.source);
+      const origin = blocks.find((block) => blockText(block) === one.block);
+      if (inner === void 0 || origin === void 0) continue;
+      doc.codeSources.set(inner.text, { source: origin.source, file: origin.file });
       if (inner.kind === "mermaid") doc.diagramTexts.add(inner.text);
     }
     const key = JSON.stringify(stale);

@@ -9,8 +9,12 @@ import type { Brief } from './types'
 
 export type Block = { kind: 'code' | 'mermaid'; lang: string; text: string }
 
-// A block with the file that it came from.
-export type Tracked = Block & { source: string }
+// The file that a block came from. `source` is the path as the brief gives
+// it, for the text of a note. `file` is the absolute path, which stays
+// correct when the session changes its folder.
+export type Origin = { source: string; file: string }
+
+export type Tracked = Block & Origin
 
 export const BLOCKS_MAX = 20
 
@@ -33,14 +37,22 @@ export const blockText = (block: Block): string =>
   block.kind === 'mermaid' ? mermaidBlock(block.text) : codeBlock({ lang: block.lang, text: block.text })
 
 // Finds the source file of each block. A block that the brief gave has the
-// file of its topic. A block that a refresh put in place of one has the
-// file in `known`, a map from the block's text to its file.
-export const trackBlocks = (blocks: Block[], brief: Brief, known: Record<string, string>): Tracked[] => {
+// file of its topic, and `files` maps the source of a topic to its absolute
+// path. A block that a refresh put in place of one has the file in `known`,
+// a map from the block's text to its file. A block with no file is left out.
+export const trackBlocks = (
+  blocks: Block[],
+  brief: Brief,
+  files: Record<string, string>,
+  known: Record<string, Origin>,
+): Tracked[] => {
   const tracked: Tracked[] = []
   for (const block of blocks) {
     const topic = brief.topics.find(one => (block.kind === 'mermaid' ? one.mermaid === block.text : one.code?.text === block.text))
-    const source = topic?.source ?? known[block.text]
-    if (source !== undefined) tracked.push({ ...block, source })
+    const source = topic?.source
+    const file = source === undefined ? undefined : files[source]
+    const origin = source !== undefined && file !== undefined ? { source, file } : known[block.text]
+    if (origin !== undefined) tracked.push({ ...block, ...origin })
   }
   return tracked
 }

@@ -214,19 +214,19 @@ describe('stale blocks', () => {
   test('finds the source file of a block from the brief or from the known blocks', async () => {
     const brief = { topics: [{ id: 'install', title: 'Install', source: 'README.md', level: 'required' as const, facts: [], code: { lang: 'bash', text: code } }] }
     const blocks = insertedBlocks([scaffold])
-    expect(trackBlocks(blocks, brief, {})).toEqual([{ ...blocks[0], source: 'README.md' }])
-    expect(trackBlocks(blocks, { topics: [] }, { [code]: 'docs/a.md' })[0]?.source).toBe('docs/a.md')
-    expect(trackBlocks(blocks, { topics: [] }, {})).toEqual([])
+    expect(trackBlocks(blocks, brief, { 'README.md': '/repo/README.md' }, {})).toEqual([{ ...blocks[0], source: 'README.md', file: '/repo/README.md' }])
+    expect(trackBlocks(blocks, { topics: [] }, {}, { [code]: { source: 'docs/a.md', file: '/repo/docs/a.md' } })[0]?.file).toBe('/repo/docs/a.md')
+    expect(trackBlocks(blocks, { topics: [] }, {}, {})).toEqual([])
   })
 
   test('a block that the file still holds is not stale', async () => {
-    const [tracked] = trackBlocks(insertedBlocks([scaffold]), { topics: [] }, { [code]: 'README.md' })
+    const [tracked] = trackBlocks(insertedBlocks([scaffold]), { topics: [] }, {}, { [code]: { source: 'README.md', file: '/repo/README.md' } })
     if (tracked === undefined) throw new Error('No block.')
     expect(staleOf(tracked, `Intro\n\n${code}\n\nMore`)).toBeUndefined()
   })
 
   test('a changed file marks the block and offers the new lines as a verbatim block', async () => {
-    const [tracked] = trackBlocks(insertedBlocks([scaffold]), { topics: [] }, { [code]: 'README.md' })
+    const [tracked] = trackBlocks(insertedBlocks([scaffold]), { topics: [] }, {}, { [code]: { source: 'README.md', file: '/repo/README.md' } })
     if (tracked === undefined) throw new Error('No block.')
     const stale = staleOf(tracked, 'npm ci\nnpm run compile\nnpm run check\n')
     expect(stale?.isGone).toBe(false)
@@ -235,7 +235,7 @@ describe('stale blocks', () => {
   })
 
   test('a missing file marks the block and offers no replacement', async () => {
-    const [tracked] = trackBlocks(insertedBlocks([scaffold]), { topics: [] }, { [code]: 'README.md' })
+    const [tracked] = trackBlocks(insertedBlocks([scaffold]), { topics: [] }, {}, { [code]: { source: 'README.md', file: '/repo/README.md' } })
     if (tracked === undefined) throw new Error('No block.')
     const stale = staleOf(tracked, undefined)
     expect(stale?.isGone).toBe(true)
@@ -243,7 +243,7 @@ describe('stale blocks', () => {
   })
 
   test('a changed diagram has no replacement', async () => {
-    const [tracked] = trackBlocks(insertedBlocks(['```mermaid\ngraph TD\n  A["Build"] --> B["Check"]\n```']), { topics: [] }, { 'graph TD\n  A["Build"] --> B["Check"]': 'docs/flow.md' })
+    const [tracked] = trackBlocks(insertedBlocks(['```mermaid\ngraph TD\n  A["Build"] --> B["Check"]\n```']), { topics: [] }, {}, { 'graph TD\n  A["Build"] --> B["Check"]': { source: 'docs/flow.md', file: '/repo/docs/flow.md' } })
     if (tracked === undefined) throw new Error('No block.')
     const stale = staleOf(tracked, 'The stages are Build and Test.')
     expect(stale?.isGone).toBe(false)

@@ -1,8 +1,9 @@
 // Compresses the Harper WebAssembly file into `server/harper.wasm.br`. The
 // editor server sends that file to the grammar check. The marketplace
 // install has no build step, so the compressed file is in the repository.
-// Run `npm run build:wasm` after `harper.js` changes. It takes about a
-// minute, so `npm run build` does not run it.
+// Run `npm run build:wasm` and `npm run notices:harper` after `harper.js`
+// changes. This script takes about a minute, so `npm run build` does not
+// run it.
 import fs from 'node:fs'
 import zlib from 'node:zlib'
 

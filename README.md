@@ -123,7 +123,8 @@ To try a change, start Claude Code with `claude --plugin-dir .`.
 
 After you change `src/`, run `npm run build` and commit the built files in
 `server/`. A marketplace install has no build step, so CI builds again and
-fails if the files differ.
+fails if the files differ. After the version of `harper.js` changes, also run
+`npm run build:wasm` and `npm run notices:harper` before the build.
 
 | Path | Content |
 | --- | --- |
@@ -131,6 +132,7 @@ fails if the files differ.
 | `lib/` | Pure logic, such as coverage, claims, research, and edit rules. |
 | `src/server/` | The editor server. |
 | `src/editor/` | The editor page. |
+| `licenses/` | The notices for the code inside `harper.js`. |
 | `skills/write/` | The `/docs-coach:write` skill. |
 | `tests/` | Tests for `lib/`, run by `claude plugin test .`. |
 | `editor-tests/` | Tests with the real CodeMirror state, run by `npm test`. |

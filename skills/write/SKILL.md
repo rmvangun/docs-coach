@@ -28,23 +28,48 @@ the search finds can show as a ghost under a paragraph that leads in to it.
 1. Find the file. Use the path that the person gave. When they gave none,
    ask for one. The file MUST be in a working folder of this session. The
    `write_open` tool refuses any other path.
-2. Plan the text with the person before you read the repository. Ask in
-   the chat, in one message, in plain words:
+2. Interview the person before you read the repository. Ask with question
+   cards: call the `AskUserQuestion` tool, which shows options to select
+   and an "Other" field for the person's own words. One call holds at most
+   4 questions, so ask in two rounds.
+
+   Round 1, the reader:
    - What kind of text is it: a tutorial, a how-to, a reference, an
      explanation, a blog post, or another kind?
    - Who reads it, and what do they know already?
    - What does the reader do after they read it?
-   - What does it leave out?
+   - What does it leave out? Let the person select more than one option.
+
+   Round 2, the voice and the sources:
    - How does it sound? The person can describe the voice, such as "first
      person, informal", or name a text that has it.
    - Does it follow an example in the repository?
    - Which other repositories does the text tell facts about, such as a
-     project that this one builds on?
-   - May the coach search the web to check the draft? A search query
-     holds words of the draft, and it goes to the search service.
+     project that this one builds on? Let the person select more than one
+     option.
+   - May the coach search the web to check the draft? The question itself
+     MUST say that a search query holds words of the draft, and that it
+     goes to the search service. The options are "Yes" and "No".
 
-   Do not ask a question that the request already answers. Do not answer
-   a question for the person.
+   Rules for the cards:
+   - Do not ask a question that the request already answers. Skip a round
+     that has no question left.
+   - Do not answer a question for the person. An option is a suggestion.
+     Do not mark an option as recommended, and do not select one for the
+     person. When the person gives no answer, the question has no answer.
+   - Give each question 2 to 4 options that fit the request and the path
+     of the file. Use the answers of round 1 for the options of round 2.
+     For the kind of text, show the 4 kinds that fit best.
+   - For the example and the related repositories, you MAY list file names
+     and the folders next to the repository to find options. Do not read
+     the files yet. Always include a "None" option. When you find no
+     candidate, the other option is "Yes, I will name it". When the person
+     selects that one, ask for the name or the path in the chat.
+   - Only a clear yes from the person allows web search. No answer means
+     no.
+
+   When the `AskUserQuestion` tool is not available, ask the same
+   questions in the chat, in one message, in plain words.
 3. Gather the facts. Read the repository for what the text has to tell
    that reader. Read only the files that the text is about. While you
    read, keep a list of open questions: each thing that the reader needs
@@ -55,20 +80,28 @@ the search finds can show as a ghost under a paragraph that leads in to it.
    person named a text, read it and describe its voice. When the
    repository has rules for prose, such as a style guide or a
    `CLAUDE.md`, add them.
-4. Show the plan in the chat:
+4. Agree on the plan with the person. First ask each open question whose
+   answer is a choice with question cards, such as which of two files that
+   disagree is right. The cards can hide the chat, so each question MUST
+   make sense alone: name the files and what each one says. The rules for
+   the cards of step 2 apply. Keep each question that needs the person's
+   own words for the plan. When the tool is not available, keep them all
+   for the plan.
+   Then show the plan in the chat, not in a card:
    - The outline: the title of each topic in order, marked required or
      suggested, with its facts under it. Give the file of each fact. A
      topic is required when the reader cannot do their next step without
      it. Leave out each topic that the person put out of scope.
    - The voice line.
-   - The open questions.
+   - The open questions that have no answer yet.
 
    Ask the person to strike each fact that is wrong or out of date, to
    answer the open questions, and to remove, add, or reorder topics. An
    answer of the person is a fact of its topic. A topic can hold only
    facts that the person gave, such as the reason for a decision in a
-   blog post. Change the plan until the person agrees. Do not make the
-   brief before that.
+   blog post. End your turn after the plan, so that the person can read it
+   and answer in the chat. Change the plan until the person agrees. Do
+   not make the brief before that.
 5. Make a brief from the plan. Each topic is one thing that the reader
    needs, with:
    - `title`.

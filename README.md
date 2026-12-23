@@ -13,6 +13,15 @@ document still has to cover.
 /plugin install docs-coach --marketplace rmvangun/docs-coach
 ```
 
+To install one release, add its tag:
+
+```
+/plugin install docs-coach --marketplace rmvangun/docs-coach#v0.1.0
+```
+
+To change to a different release, first run
+`/plugin marketplace remove docs-coach`.
+
 The plugin needs Node 20 or later. It needs no API key, because the checks
 use the model of your Claude Code session.
 

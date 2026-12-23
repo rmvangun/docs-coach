@@ -86,6 +86,7 @@ const packages = await Promise.all(
   }),
 )
 const harper = packages.find((p) => p.name === 'harper.js')
+if (!harper) throw new Error('The built files contain no code from harper.js.')
 const harperNotices = await fs.readFile('licenses/harper.txt', 'utf-8')
 if (!harperNotices.startsWith(`Code in harper.js ${harper.version}\n`)) {
   throw new Error(

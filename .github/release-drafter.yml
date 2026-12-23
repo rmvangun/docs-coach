@@ -1,6 +1,9 @@
 name-template: 'v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
 categories:
+  - title: 'Breaking Changes'
+    labels:
+      - 'breaking'
   - title: 'Features'
     labels:
       - 'feature'
@@ -8,19 +11,22 @@ categories:
   - title: 'Bug Fixes'
     labels:
       - 'bug'
+  - title: 'Documentation'
+    labels:
+      - 'documentation'
   - title: 'Maintenance'
     labels:
       - 'chore'
-      - 'documentation'
+  - title: 'Dependencies'
+    collapse-after: 3
+    labels:
       - 'dependencies'
 change-template: '- $TITLE @$AUTHOR (#$NUMBER)'
 change-title-escapes: '\<*_&'
 version-resolver:
-  major:
-    labels:
-      - 'breaking'
   minor:
     labels:
+      - 'breaking'
       - 'feature'
   patch:
     labels:
@@ -29,7 +35,8 @@ version-resolver:
       - 'enhancement'
       - 'documentation'
       - 'dependencies'
-  default: patch
+  # The first draft has no earlier release to compare with, so it gets this value.
+  default: minor
 template: |
   ## Changes
 

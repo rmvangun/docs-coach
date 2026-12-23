@@ -19,8 +19,10 @@ To install one release, add its tag:
 /plugin install docs-coach --marketplace rmvangun/docs-coach#v0.1.0
 ```
 
-To change to a different release, first run
-`/plugin marketplace remove docs-coach`.
+To change to a different release, save your drafts and run
+`/plugin marketplace remove docs-coach`. This command also uninstalls the
+plugin and deletes its data, which includes drafts that you did not save.
+Then run the install command again with the new tag.
 
 The plugin needs Node 20 or later. It needs no API key, because the checks
 use the model of your Claude Code session.
@@ -134,6 +136,13 @@ After you change `src/`, run `npm run build` and commit the built files in
 `server/`. A marketplace install has no build step, so CI builds again and
 fails if the files differ. After the version of `harper.js` changes, also run
 `npm run build:wasm` and `npm run notices:harper` before the build.
+
+Release Drafter keeps a draft release on GitHub. Before you publish it, set
+the version in `package.json`, `package-lock.json`, and
+`.claude-plugin/plugin.json`, and update the tag in the install command
+[above](#install). The versions MUST match the tag of the draft, without the
+`v`. Claude Code compares the version in `plugin.json`, so a person who has
+the plugin does not get the update if that version stays the same.
 
 | Path | Content |
 | --- | --- |
